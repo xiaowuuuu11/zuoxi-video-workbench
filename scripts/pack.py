@@ -29,6 +29,7 @@ FILES = [
     'templates.js',
     'analyze_assets.py',
     'extract_frames.py',
+    'scripts/runtime.js',
     'scripts/update-core.js',
     'scripts/update.js',
     'scripts/extract.py',
@@ -47,8 +48,24 @@ if missing:
     print(json.dumps({'ok': False, 'error': '缺少打包文件: ' + ', '.join(missing)}, ensure_ascii=False))
     sys.exit(1)
 
+# 内置运行时（Node + 便携 Python + Pillow/ffmpeg），实现解压即用
+RUNTIME = os.path.join(ROOT, 'runtime')
+RUNTIME_FILES = []
+for dirpath, dirnames, filenames in os.walk(RUNTIME):
+    dirnames[:] = [d for d in dirnames if d != '__pycache__']
+    for fn in filenames:
+        if fn.endswith(('.pyc', '.pyo')):
+            continue
+        rel = os.path.relpath(os.path.join(dirpath, fn), ROOT).replace('\\', '/')
+        RUNTIME_FILES.append(rel)
+RUNTIME_FILES.sort()
+if not RUNTIME_FILES:
+    print(json.dumps({'ok': False, 'error': '缺少内置运行时 runtime/，请先准备 Node 与 Python'}, ensure_ascii=False))
+    sys.exit(1)
+
+ALL_FILES = FILES + RUNTIME_FILES
 with zipfile.ZipFile(ZIP_PATH, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-    for rel in FILES:
+    for rel in ALL_FILES:
         zf.write(os.path.join(ROOT, rel), f'{ROOT_DIR}/{rel}')
 
 h = hashlib.sha256()
@@ -66,5 +83,5 @@ print(json.dumps({
     'zipName': ZIP_NAME,
     'size': os.path.getsize(ZIP_PATH),
     'sha256': sha,
-    'files': len(FILES)
+    'files': len(ALL_FILES)
 }, ensure_ascii=False, indent=2))

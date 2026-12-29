@@ -2,13 +2,30 @@
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 title 检查更新 - 左西视频工作台
-set "NODE_EXE=node"
-where node >nul 2>nul || (
+
+set "NODE_EXE="
+if exist "%~dp0runtime\node\node.exe" set "NODE_EXE=%~dp0runtime\node\node.exe"
+if not defined NODE_EXE (
+  where node >nul 2>nul && set "NODE_EXE=node"
+)
+if not defined NODE_EXE (
   set "NODE_VER_DIR=%USERPROFILE%\.workbuddy\binaries\node\versions"
-  for /f "delims=" %%D in ('dir /b /ad /o-n "!NODE_VER_DIR!" 2^>nul') do (
-    if exist "!NODE_VER_DIR!\%%D\node.exe" set "NODE_EXE=!NODE_VER_DIR!\%%D\node.exe"
+  if exist "!NODE_VER_DIR!" (
+    for /f "delims=" %%D in ('dir /b /ad /o-n "!NODE_VER_DIR!" 2^>nul') do (
+      if exist "!NODE_VER_DIR!\%%D\node.exe" (
+        set "NODE_EXE=!NODE_VER_DIR!\%%D\node.exe"
+        goto :node_found
+      )
+    )
   )
 )
+:node_found
+if not defined NODE_EXE (
+  echo [错误] 未检测到 Node.js 18 或更高版本，请先安装：https://nodejs.org/
+  pause
+  exit /b 1
+)
+
 "%NODE_EXE%" scripts\update.js --check
 echo.
 set /p "ANS=是否现在检查并安装更新？(Y/N): "
@@ -20,6 +37,13 @@ if not errorlevel 1 (
   pause
   exit /b 1
 )
-"%NODE_EXE%" scripts\update.js --check-and-apply
+
+set "UPDATER_NODE=!NODE_EXE!"
+if /i not "!NODE_EXE!"=="node" (
+  set "TMPNODE=%TEMP%\zuoxi-updater-node.exe"
+  copy /Y "!NODE_EXE!" "!TMPNODE!" >nul 2>nul
+  if not errorlevel 1 set "UPDATER_NODE=!TMPNODE!"
+)
+"!UPDATER_NODE!" scripts\update.js --check-and-apply
 echo.
 pause

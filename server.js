@@ -18,6 +18,7 @@ const cloneEngine = require('./clone-engine');
 const vision = require('./vision');
 const templates = require('./templates');
 const updater = require('./scripts/update-core');
+const runtime = require('./scripts/runtime');
 const FRAMES_DIR = path.join(DATA, 'tmp_frames');
 
 // 即梦 CLI 解析优先级：环境变量 > 随包附带 > 用户目录 > PATH
@@ -29,9 +30,11 @@ const CLI = (() => {
   if (fs.existsSync(userBin)) return userBin;
   return 'dreamina-canvas';
 })();
+// Python 解析优先级：环境变量 > 随包附带便携版 > 系统 PATH
+const PY_EXE = runtime.pythonExe();
 const APP_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; }
-  catch { return '0.1.0'; }
+  catch { return '0.2.0'; }
 })();
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 8765);
@@ -98,8 +101,7 @@ function runCli(args, timeoutMs = 0) {
 
 function runPy(script, args, timeoutMs = 90000) {
   return new Promise((resolve) => {
-    const py = process.env.PYTHON || 'python';
-    const child = spawn(py, [script, ...args], { windowsHide: true, cwd: ROOT });
+    const child = spawn(PY_EXE, [script, ...args], { windowsHide: true, cwd: ROOT });
     let stdout = '', stderr = '';
     let settled = false;
     const timer = setTimeout(() => {
@@ -808,7 +810,7 @@ const server = http.createServer(async (req, res) => {
               'sys.stdout.buffer.write(out)'
             ].join('\n');
             text = await new Promise((resolve, reject) => {
-              const child = spawn(process.env.PYTHON || 'python', ['-c', py, tmpFile], { windowsHide: true });
+              const child = spawn(PY_EXE, ['-c', py, tmpFile], { windowsHide: true });
               let out = '', err = '';
               const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error('Word 解析超时')); }, 20000);
               child.stdout.on('data', d => { out += d.toString('utf8'); });

@@ -8,19 +8,18 @@
 
 ## 环境要求
 
-- Windows 10/11（64 位）
-- Node.js 18+（安装包无需单独安装 Python 依赖即可启动基础功能；素材分析/抽帧需要 Python 3.10+）
-- 即梦 CLI：`bin/dreamina-canvas.exe` 已随包附带，无需单独安装
-- Python 依赖（素材分析用）：`Pillow`、`imageio-ffmpeg`，可双击 `安装依赖.bat` 一键安装；若本机已有 `ffmpeg` 在 PATH 中，则非必需
+- Windows 10/11（64 位），**无需预先安装 Node.js、Python 或 ffmpeg**
+- 随包已内置：Node.js 22 运行时、便携 Python 3.13（含 Pillow 与 ffmpeg）、即梦 CLI、默认提示词模板
+- 若你从源码仓库自行运行（非 Release zip），则需要本机具备 Node.js 18+ 与 Python 3.10+，并执行 `pip install -r requirements.txt`
 
 ## 快速开始（使用者）
 
 1. 打开本仓库 [Releases](../../releases/latest)，下载最新 `zuoxi-video-workbench-x.y.z-win-x64.zip`
-2. 解压到任意文件夹（路径建议不含中文空格也可以，但含中文完全支持）
-3. 双击 `安装依赖.bat` 安装 Python 依赖（首次运行一次即可）
-4. 双击 `run.bat` 启动，浏览器会自动打开 `http://127.0.0.1:8765/`
-5. 在「账号与画布」中扫码登录即梦账号；在「爆款视频复刻」的「豆包视觉」卡片里点击「不知道去哪拿？点我指引」，按页面 3 步从[火山方舟 API Key 管理页](https://ark.volcengine.com/region:cn-beijing/apikey)获取 `ark-` 开头的 Key 并粘贴保存（用于素材识别，Base URL 和模型名保持默认即可）
-6. 关闭 `run.bat` 窗口即停止服务
+2. 解压到任意文件夹（中文路径也支持）
+3. **双击 `run.bat` 启动**，浏览器会自动打开 `http://127.0.0.1:8765/`
+   - 首次不需要运行 `安装依赖.bat`，所有运行时与依赖都已内置；该脚本仅用于环境自检
+4. 在「账号与画布」中扫码登录即梦账号；在「爆款视频复刻」的「豆包视觉」卡片里点击「不知道去哪拿？点我指引」，按页面 3 步从[火山方舟 API Key 管理页](https://ark.volcengine.com/region:cn-beijing/apikey)获取 `ark-` 开头的 Key 并粘贴保存（用于素材识别，Base URL 和模型名保持默认即可）
+5. 关闭 `run.bat` 窗口即停止服务
 
 > 配置文件 `config.json` 在首次启动时自动生成，不会包含任何预置密钥。你的 API Key、画布 ID、模板和任务历史都保存在本地，更新程序会完整保留它们。
 
@@ -53,4 +52,5 @@ node scripts/release.js 1.1.0 --notes "更新说明"
 
 - 源码仓库与安装包不含任何个人 API Key、画布 ID、上传素材或任务记录
 - `bin/dreamina-canvas.exe` 为即梦官方公开版 CLI（v1.6.1），如需更新 CLI 本身可执行 `bin\dreamina-canvas.exe update`
+- `runtime/` 为官方发布的 Node.js 22 与 Python 3.13 embeddable 运行时，加上 Pillow / imageio-ffmpeg 开源依赖；仅随 Release 安装包分发，不提交到源码仓库
 - `assets/prompt-template.txt` 与 `assets/prompt-reference-sample.txt` 为内置默认提示词模板，可按需要替换

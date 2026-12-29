@@ -25,14 +25,14 @@ function fail(msg, code = 1) {
   log({ ok: false, error: msg });
   process.exit(code);
 }
-function pythonExe() {
-  return process.env.PYTHON || 'python';
-}
-function runPython(script, argv) {
-  const r = spawnSync(pythonExe(), [script, ...argv], { encoding: 'utf8', cwd: core.APP_ROOT });
+// 用 Windows 自带 PowerShell 解压，避免更新替换内置 Python 时发生文件占用
+function expandZip(zipPath, dest) {
+  const cmd = `$ProgressPreference='SilentlyContinue'; Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`;
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+    encoding: 'utf8', cwd: core.APP_ROOT, windowsHide: true, maxBuffer: 10 * 1024 * 1024
+  });
   if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error((r.stderr || r.stdout || 'Python 执行失败').trim().slice(-600));
-  return r.stdout;
+  if (r.status !== 0) throw new Error((r.stderr || r.stdout || '解压更新包失败').trim().slice(-600));
 }
 function sha256File(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -114,7 +114,7 @@ async function apply() {
 
   fs.rmSync(STAGING, { recursive: true, force: true });
   fs.mkdirSync(STAGING, { recursive: true });
-  runPython(path.join(__dirname, 'extract.py'), [prepared.zipPath, STAGING]);
+  expandZip(prepared.zipPath, STAGING);
 
   let sourceRoot = STAGING;
   const inner = path.join(STAGING, 'zuoxi-video-workbench');

@@ -4,9 +4,12 @@ cd /d "%~dp0"
 title 左西视频工作台
 set "ZUOXI_SUPERVISOR=1"
 
-rem --- 定位 Node.js（系统 PATH 优先，其次 WorkBuddy 内置） ---
+rem --- 定位 Node.js：随包内置优先，其次系统 PATH，最后 WorkBuddy 内置 ---
 set "NODE_EXE="
-where node >nul 2>nul && set "NODE_EXE=node"
+if exist "%~dp0runtime\node\node.exe" set "NODE_EXE=%~dp0runtime\node\node.exe"
+if not defined NODE_EXE (
+  where node >nul 2>nul && set "NODE_EXE=node"
+)
 if not defined NODE_EXE (
   set "NODE_VER_DIR=%USERPROFILE%\.workbuddy\binaries\node\versions"
   if exist "!NODE_VER_DIR!" (
@@ -47,7 +50,14 @@ set "EXIT_CODE=!ERRORLEVEL!"
 if "!EXIT_CODE!"=="42" (
   echo.
   echo [更新] 已下载新版安装包，正在替换文件并重启...
-  "!NODE_EXE!" scripts\update.js --apply
+  rem 使用临时副本的 Node 执行替换，避免占用内置 runtime\node\node.exe
+  set "UPDATER_NODE=!NODE_EXE!"
+  if /i not "!NODE_EXE!"=="node" (
+    set "TMPNODE=%TEMP%\zuoxi-updater-node.exe"
+    copy /Y "!NODE_EXE!" "!TMPNODE!" >nul 2>nul
+    if not errorlevel 1 set "UPDATER_NODE=!TMPNODE!"
+  )
+  "!UPDATER_NODE!" scripts\update.js --apply
   if errorlevel 1 (
     echo [更新] 自动替换失败，将以当前版本继续启动
     pause

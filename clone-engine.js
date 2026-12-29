@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const runtime = require('./scripts/runtime');
 
 const ROOT = __dirname;
 const ANALYZER = path.join(ROOT, 'analyze_assets.py');
@@ -11,8 +12,7 @@ const TEMPLATE_FILE = path.join(ROOT, 'assets', 'prompt-template.txt');
 
 function runPython(script, args) {
   return new Promise((resolve) => {
-    const py = process.env.PYTHON || 'python';
-    const child = spawn(py, [script, ...args], { windowsHide: true, cwd: ROOT });
+    const child = spawn(runtime.pythonExe(), [script, ...args], { windowsHide: true, cwd: ROOT });
     let stdout = '', stderr = '';
     child.stdout.on('data', d => { stdout += d.toString('utf8'); });
     child.stderr.on('data', d => { stderr += d.toString('utf8'); });

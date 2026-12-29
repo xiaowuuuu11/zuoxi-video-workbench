@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const core = require('./update-core');
+const runtime = require('./runtime');
 
 const args = process.argv.slice(2);
 const version = args[0] && !args[0].startsWith('--') ? args[0].replace(/^v/i, '') : '';
@@ -52,7 +53,7 @@ async function api(url, method, body, extraHeaders = {}) {
   if (!dryRun) {
     pkg.version = version;
     fs.writeFileSync(path.join(core.APP_ROOT, 'package.json'), JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-    const packed = run(process.env.PYTHON || 'python', ['scripts/pack.py']);
+    const packed = run(runtime.pythonExe(), ['scripts/pack.py']);
     console.log(packed);
     const info = JSON.parse(packed);
     if (!info.ok) die(info.error);

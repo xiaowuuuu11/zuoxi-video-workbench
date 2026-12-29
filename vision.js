@@ -1,6 +1,7 @@
 // 豆包（火山方舟 Ark）视觉理解：看参考图片 + 参考视频抽帧，输出结构化的主体/服装/动作/镜头描述
 const fs = require('fs');
 const path = require('path');
+const runtime = require('./scripts/runtime');
 
 const DEFAULT_BASE = 'https://ark.cn-beijing.volces.com/api/v3';
 const USAGE_LABELS = { upper: '上身图/穿搭图', portrait: '人物大头照', flatlay: '服装平铺图', scene: '场景/背景参考', other: '其他参考图' };
@@ -91,7 +92,7 @@ function downscaleForVision(files, timeoutMs = 30000) {
     ].join('\n');
     const cacheDir = path.join(__dirname, 'data', 'tmp_vision_cache');
     const { spawn } = require('child_process');
-    const child = spawn(process.env.PYTHON || 'python', ['-c', pyCode, cacheDir, JSON.stringify(files)], { windowsHide: true, cwd: __dirname });
+    const child = spawn(runtime.pythonExe(), ['-c', pyCode, cacheDir, JSON.stringify(files)], { windowsHide: true, cwd: __dirname });
     let out = '';
     const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({}); }, timeoutMs);
     child.stdout.on('data', d => { out += d.toString('utf8'); });

@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>左西视频工作台 · 即梦</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div class="app">
+  <!-- 顶栏 h-16 毛玻璃 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn mobile-menu" id="mobileMenu" title="菜单">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="brand">
+        <span class="brand-mark">左</span>
+        <div>
+          <div class="brand-title">左西视频工作台</div>
+          <div class="brand-sub">即梦 Dreamina Canvas 驱动</div>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="update-chip" id="btnCheckUpdate" type="button" title="检查是否有新版本">
+        <span class="update-dot" id="updateDot"></span>
+        <span id="versionText">v0.1.0</span>
+      </button>
+      <div class="account-chip" id="accountChip" title="即梦账号与剩余积分">
+        <span class="avatar">左</span>
+        <span class="dot" id="authDot"></span>
+        <span id="accountName" class="acc-name">连接中…</span>
+        <span class="divider"></span>
+        <span class="credits" id="creditsText">-- 积分</span>
+      </div>
+      <button class="pill-btn theme-pill" id="btnThemeToggle" type="button" title="切换深浅色">
+        <span class="theme-ico" id="themeIco">☀</span>
+        <span class="theme-label" id="themeLabel">浅色模式</span>
+        <span class="toggle-track" id="toggleTrack"><span class="toggle-thumb"></span></span>
+      </button>
+      <button class="pill-btn" id="btnNewCanvas" type="button" title="新建并绑定即梦画布">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>新建画布</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="update-banner hidden" id="updateBanner" role="status">
+    <div class="update-banner-left">
+      <span class="update-banner-tag">新版本</span>
+      <span id="updateBannerText">发现新版本</span>
+      <a class="update-banner-link" id="updateBannerLink" href="#" target="_blank" rel="noopener">查看更新说明</a>
+    </div>
+    <div class="update-banner-actions">
+      <button class="btn btn-soft btn-sm" id="btnUpdateLater" type="button">稍后</button>
+      <button class="btn btn-primary btn-sm" id="btnUpdateNow" type="button">立即更新</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- 左侧导航 208px（可折叠 72px） -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <button class="collapse-btn" id="btnCollapseSidebar" type="button" title="收起 / 展开侧栏">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-10-3 2 3 2"/></svg>
+        </button>
+      </div>
+      <nav class="nav-scroll">
+        <div class="nav-group">
+          <div class="nav-group-label">创作板块</div>
+          <button class="nav-item active" data-view="clone" title="爆款视频复刻">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3m13-5v3a2 2 0 01-2 2h-3"/><path d="M9 9h6v6H9z"/></svg>
+            <span class="nav-label">爆款视频复刻</span>
+            <span class="badge nav-hide">复刻</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">我的资源</div>
+          <button class="nav-item" data-view="history" title="任务历史">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span class="nav-label">任务历史</span>
+            <span class="badge nav-hide" id="jobCount">0</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">设置</div>
+          <button class="nav-item" data-view="template" title="提示词模板">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg>
+            <span class="nav-label">提示词模板</span>
+          </button>
+          <button class="nav-item" data-view="account" title="账号与画布">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0116 0"/></svg>
+            <span class="nav-label">账号与画布</span>
+          </button>
+        </div>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="canvas-info nav-hide">
+          <div class="canvas-label">当前画布</div>
+          <div class="canvas-id" id="canvasId">未绑定</div>
+        </div>
+        <div class="sidebar-brandline nav-hide">左西视频工作台</div>
+      </div>
+    </aside>
+
+    <!-- 主内容 -->
+    <main class="main">
+      <!-- 爆款视频复刻：三栏工具页（左 480 参数栏吸底 + 中结果区 + 右 86 最近任务） -->
+      <section class="view" id="view-clone">
+        <div class="tool-layout">
+          <!-- 左：参数栏 -->
+          <div class="param-col">
+            <div class="param-head">
+              <div class="param-head-title">爆款视频复刻</div>
+              <div class="param-head-sub">参考视频提取深度 → 替换人物穿搭 → 写提示词 → 生成</div>
+            </div>
+            <div class="param-scroll">
+              <div class="hint-bar">
+                ① 传参考视频 → ② 提取深度/白膜（免费）→ ③ 传人物与穿搭图 → ④ 写要求生成提示词 → ⑤ 看积分提交
+              </div>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>上传参考素材</h2>
+                  <span class="hint" id="cloneAssetHint">参考视频 ×1 + 参考图片</span>
+                </div>
+                <div class="upload-grid">
+                  <div>
+                    <div class="upload-box" id="cloneBoxVideo">
+                      <input type="file" id="cloneFileVideo" accept="video/*" hidden />
+                      <div class="upload-placeholder">
+                        <span class="up-plus">+</span>
+                      </div>
+                      <div class="upload-preview hidden">
+                        <video id="clonePreviewVideo" muted playsinline controls></video>
+                        <button class="remove-btn" id="cloneRemoveVideo" title="移除">×</button>
+                        <div class="upload-meta" id="cloneMetaVideo"></div>
+                      </div>
+                    </div>
+                    <div class="upload-caption">参考视频 · 点击或拖拽上传</div>
+                  </div>
+                  <div>
+                    <div class="upload-box clone-multi-box" id="cloneBoxImages">
+                      <input type="file" id="cloneFileImages" accept="image/*" multiple hidden />
+                      <div class="upload-placeholder">
+                        <span class="up-plus">+</span>
+                      </div>
+                      <div class="clone-images-filled hidden" id="cloneImagesFilled">
+                        <div class="clone-images-head">
+                          <div class="clone-images-title">已上传 <b id="cloneImgCount">0</b> 张<span id="cloneImgLimitHint"></span></div>
+                        </div>
+                        <div class="clone-image-strip" id="cloneImageStrip"></div>
+                        <button type="button" class="clone-add-tile" id="btnCloneAddImages" title="添加图片">
+                          <span class="add-plus">+</span><span class="add-text">添加</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="upload-caption">参考图片（上身图，或平铺图+大头照）</div>
+                  </div>
+                </div>
+                <div class="upload-status" id="cloneUploadStatus"></div>
+
+                <div class="clone-depth-bar" id="cloneDepthBar">
+                  <div class="clone-depth-head">
+                    <button class="btn btn-soft btn-sm" id="btnCloneDepth" disabled>提取深度/白膜视频（免费）</button>
+                    <label class="check-inline"><input type="checkbox" id="chkCloneUseDepth" checked /> <span id="cloneDepthUseLabel">深度视频作为动作参考</span></label>
+                  </div>
+                  <div class="clone-depth-status" id="cloneDepthStatus">上传参考视频后可提取灰度深度/白膜视频，弱化原片人物与服装干扰</div>
+                  <div class="clone-depth-result hidden" id="cloneDepthPanel">
+                    <video id="cloneDepthVideo" muted loop playsinline controls></video>
+                    <div class="clone-depth-meta" id="cloneDepthMeta"></div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>生成参数</h2>
+                  <span class="hint">时长自动</span>
+                </div>
+                <div class="form-grid">
+                  <div class="field full" id="cloneModelField">
+                    <span class="field-label">模型 <span class="field-sub">（支持模糊搜索：可灵、kling、seedance…）</span></span>
+                    <div class="msel" id="cloneModelMsel">
+                      <button type="button" class="msel-trigger" id="cloneModelTrigger" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="msel-current" id="cloneModelCurrent">加载中…</span>
+                        <svg class="msel-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                      </button>
+                      <div class="msel-panel hidden" id="cloneModelPanel">
+                        <div class="msel-search-wrap">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                          <input type="text" id="cloneModelSearch" placeholder="搜索模型名称 / ID，如：可灵、kling4.5、seedance…" autocomplete="off" spellcheck="false" />
+                          <button type="button" class="msel-clear hidden" id="cloneModelClear" title="清空搜索">×</button>
+                        </div>
+                        <div class="msel-list" id="cloneModelOptions" role="listbox"></div>
+                        <div class="msel-foot" id="cloneModelFoot"></div>
+                      </div>
+                      <select id="cloneSelModel" class="hidden" tabindex="-1" aria-hidden="true"><option value="">加载中…</option></select>
+                    </div>
+                  </div>
+                  <label class="field">
+                    <span class="field-label"><i class="req">*</i> 视频比例</span>
+                    <select id="cloneSelRatio">
+                      <option value="9:16" selected>9:16 竖屏</option>
+                      <option value="16:9">16:9 横屏</option>
+                      <option value="1:1">1:1 方形</option>
+                      <option value="3:4">3:4</option>
+                      <option value="4:3">4:3</option>
+                      <option value="21:9">21:9</option>
+                    </select>
+                  </label>
+                  <div class="field">
+                    <span class="field-label">自动时长（随原片）</span>
+                    <div class="auto-duration" id="cloneAutoDuration">上传参考视频后自动匹配</div>
+                  </div>
+                </div>
+                <div class="param-note" id="cloneParamNote"></div>
+              </section>
+
+              <section class="card vision-card" id="visionCard">
+                <div class="card-head">
+                  <h2>豆包视觉（看图识别 · 必配）</h2>
+                  <span class="hint" id="visionState">检测中…</span>
+                </div>
+                <div class="hint-bar" id="visionNeedKeyBar">提示词必须根据豆包看图的真实结果撰写。未填 API Key 时系统已停用本地像素粗判（避免把白底误判为主色、上身图误判成平铺图），不会拿瞎猜的结果写提示词。</div>
+                <div class="vision-guide" id="visionGuide">
+                  <div class="vision-guide-head">
+                    <b>没有豆包 API Key？照着这 3 步拿</b>
+                    <button class="link-btn" id="btnVisionGuideToggle" type="button">收起</button>
+                  </div>
+                  <ol class="vision-guide-steps">
+                    <li>打开<a href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">火山方舟 API Key 管理页</a>，登录火山引擎账号（首次使用需注册并实名认证）</li>
+                    <li>在「API Key 管理」点「创建 API Key」，权限选「全部权限」或包含豆包视觉模型，创建后点「查看」复制 <code>ark-...</code> 开头的那串字符（不是网页网址，也不是 Access Key ID/Secret）</li>
+                    <li>粘贴到下方 API Key 输入框 →「保存并使用」→「测试连接」，返回颜色名称即配置成功。Base URL 和模型名保持默认即可，无需另建接入点</li>
+                  </ol>
+                  <div class="vision-guide-links">
+                    <a class="btn btn-soft btn-sm" href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">↗ 打开 API Key 管理页</a>
+                    <a class="btn btn-ghost btn-sm" href="https://docs.volcengine.com/docs/ark/quick-start?lang=zh" target="_blank" rel="noopener">↗ 官方快速入门</a>
+                  </div>
+                </div>
+                <div class="form-grid" style="margin-top:8px">
+                  <label class="field full">
+                    <span class="field-label">Base URL（火山方舟 Ark）</span>
+                    <input id="visionBaseUrl" placeholder="https://ark.cn-beijing.volces.com/api/v3" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">模型名 / 接入点 ID</span>
+                    <input id="visionModel" list="visionModelList" placeholder="doubao-seed-2-1-turbo-260628" autocomplete="off" />
+                    <datalist id="visionModelList">
+                      <option value="doubao-seed-2-1-turbo-260628"></option>
+                      <option value="doubao-1-5-vision-pro-32k-250115"></option>
+                      <option value="doubao-1-5-thinking-vision-pro-250428"></option>
+                      <option value="doubao-seed-1-6-250615"></option>
+                    </datalist>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">API Key（保存后不回显）<button class="field-link" id="btnGetApiKey" type="button">不知道去哪拿？点我指引 ↗</button></span>
+                    <input id="visionKey" type="password" placeholder="粘贴 ark- 开头的方舟 API Key" autocomplete="new-password" />
+                  </label>
+                </div>
+                <div class="vision-actions">
+                  <button class="btn btn-soft btn-sm" id="btnVisionSave">保存并使用</button>
+                  <button class="btn btn-soft btn-sm" id="btnVisionTest">测试连接</button>
+                  <span class="vision-status" id="visionStatus"></span>
+                </div>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>要求概述</h2>
+                  <span class="hint">可选</span>
+                </div>
+                <textarea id="cloneBrief" rows="3" placeholder="输入你的复刻要求（留空则按参考素材自动撰写）…"></textarea>
+                <div class="vision-actions">
+                  <button class="btn btn-primary btn-sm" id="btnCloneAnalyze">分析素材并生成提示词</button>
+                  <span class="vision-status" id="cloneCapacity">图片容量自动计算</span>
+                </div>
+                <div class="prompt-warn hidden" id="analyzeWarn"></div>
+                <div class="analysis-panel hidden" id="cloneAnalysisPanel"></div>
+              </section>
+            </div>
+
+            <!-- 吸底生成条 -->
+            <div class="param-foot">
+              <div class="cost-row">
+                <div class="cost-main">
+                  <span class="cost-label">预计消耗</span>
+                  <span class="cost-value" id="cloneCostValue">—</span>
+                  <span class="cost-unit">积分</span>
+                  <span class="cost-badge" id="cloneCostBadge"></span>
+                </div>
+              </div>
+              <div class="cost-sub" id="cloneCostSub">上传素材并选择参数后自动报价</div>
+              <button class="gen-btn" id="btnCloneSubmit" type="button">
+                <span class="gen-ico">✦</span><span id="cloneSubmitLabel">开始复刻</span>
+              </button>
+              <div class="submit-desc" id="cloneSubmitDesc">提交前先获取报价，需确认积分时由你决定</div>
+            </div>
+          </div>
+
+          <!-- 中：结果区 -->
+          <div class="result-col">
+            <div class="result-toolbar">
+              <span class="rt-title">提示词与生成结果</span>
+              <span class="rt-sub">提示词可直接编辑 · 改到满意再提交</span>
+            </div>
+
+            <div class="card prompt-card">
+              <div class="card-head">
+                <h2>提示词</h2>
+                <div class="head-actions">
+                  <select class="tpl-select" id="cloneSelTemplate" title="选择提示词模板"></select>
+                  <span class="char-count" id="cloneCharCount">0 字</span>
+                  <button class="btn btn-soft btn-sm" id="btnCloneRegen">按要求重写</button>
+                </div>
+              </div>
+              <textarea id="clonePrompt" rows="12" placeholder="先填写左侧「要求概述」，点击「分析素材并生成提示词」自动生成提示词；生成后仍可手动编辑…"></textarea>
+              <div class="hint prompt-hint" id="clonePromptTemplate"></div>
+              <div class="prompt-warn hidden" id="clonePromptWarn"></div>
+            </div>
+
+            <div class="card result-card" id="cloneResultEmpty">
+              <div class="card-head"><h2>生成结果</h2><span class="hint">尚未提交复刻任务</span></div>
+              <div class="result-empty-frame">
+                <div class="empty-box">视频生成后将在这里展示</div>
+              </div>
+            </div>
+
+            <div class="card result-card hidden" id="cloneResultCard">
+              <div class="card-head">
+                <div class="head-actions">
+                  <span class="status-pill" id="cloneResultStatus">已提交</span>
+                  <h2>当前复刻任务</h2>
+                </div>
+              </div>
+              <div class="result-body">
+                <div class="result-media" id="cloneResultMedia"></div>
+                <div class="result-info" id="cloneResultInfo"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右：最近任务 86px -->
+          <aside class="recent-rail" id="recentRail">
+            <div class="rail-title">最近任务</div>
+            <div class="rail-list" id="railList"><div class="rail-empty">暂无</div></div>
+            <button class="rail-all" id="btnRailAll" type="button">全部任务</button>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 任务历史 -->
+      <section class="view hidden" id="view-history">
+        <div class="page-head">
+          <div>
+            <h1>任务历史</h1>
+            <p>本机保存的生成记录，可查看成片、查状态或下载</p>
+          </div>
+          <button class="btn btn-soft" id="btnRefreshJobs">刷新</button>
+        </div>
+        <div class="card">
+          <div id="jobsList" class="jobs-list"><div class="empty">暂无任务记录</div></div>
+        </div>
+      </section>
+
+      <!-- 提示词模板 -->
+      <section class="view hidden" id="view-template">
+        <div class="page-head">
+          <div>
+            <h1>提示词模板</h1>
+            <p>标「默认」的模板会在爆款复刻页自动使用。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-soft" id="btnTplNew">＋ 新建模板</button>
+          </div>
+        </div>
+        <div class="tpl-layout">
+          <div class="card tpl-list-card">
+            <div class="card-head"><h2>模板列表</h2><span class="count-badge" id="tplCount"></span></div>
+            <div class="tpl-list" id="tplList"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2 id="tplEditTitle">编辑模板</h2>
+              <span class="char-count" id="tplCharCount">0 字</span>
+            </div>
+            <label class="field full tpl-name-field"><span class="field-label">模板名称</span><input id="tplName" placeholder="给模板起个名字" /></label>
+            <div class="tpl-body-head">
+              <span class="field-label">模板正文</span>
+              <details class="tpl-vars-fold">
+                <summary>可用变量</summary>
+                <div class="tpl-vars">
+                  <code>{{用户要求}}</code> <code>{{参考视频内容}}</code> <code>{{视频时长说明}}</code> <code>{{分镜摘要}}</code> <code>{{动作镜头表}}</code> <code>{{素材职责}}</code> <code>{{深度说明}}</code> <code>{{人物描述}}</code> <code>{{场景描述}}</code> <code>{{风格描述}}</code> <code>{{比例}}</code> <code>{{时长}}</code> <code>{{生成模型}}</code> <code>{{约束}}</code><br>
+                  完整版另支持：<code>{{画幅}}</code> <code>{{分辨率}}</code> <code>{{视频类型与风格定位}}</code> 等，按秒块用 <code>{{起止时间}}</code>。
+                </div>
+              </details>
+            </div>
+            <div id="tplDropZone" class="tpl-dropzone">
+              <input type="file" id="tplFileInput" accept=".docx,.txt,.md,.markdown,.csv,.json,.log,.xml,.pdf" hidden />
+              <div class="tpl-drop-main">
+                <b id="tplDropTitle">拖入文件自动识别文字，或点击上传</b>
+                <span class="hint" id="tplFileHint">支持 Word（.docx）、TXT、MD（PDF 请先另存为 Word）</span>
+              </div>
+              <button type="button" class="btn btn-soft btn-sm" id="btnTplUpload">选择文件</button>
+            </div>
+            <textarea id="txtTemplate" rows="18" class="mono tpl-editor" placeholder="在此输入提示词模板正文，或拖入文件自动识别…"></textarea>
+            <div class="card-actions tpl-actions">
+              <button class="btn btn-primary btn-sm" id="btnTplSave">保存</button>
+              <button class="btn btn-soft btn-sm" id="btnTplActivate">设为默认</button>
+              <button class="btn btn-danger-soft btn-sm" id="btnTplDelete">删除</button>
+              <span class="hint" id="tplSaveState"></span>
+            </div>
+            <details class="tpl-preview-fold" id="tplPreviewFold">
+              <summary><span>效果预览（用示例素材填充）</span><span class="char-count" id="tplPreviewCount"></span></summary>
+              <div class="tpl-preview-body">
+                <div class="tpl-preview-bar">
+                  <span class="hint" id="tplPreviewMeta">示例素材：参考视频 + 人物图 + 服装平铺图</span>
+                  <button type="button" class="btn btn-soft btn-sm" id="btnTplPreview">刷新预览</button>
+                </div>
+                <pre id="tplPreview" class="sample tpl-preview">展开后自动加载预览…</pre>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- 账号与画布 -->
+      <section class="view hidden" id="view-account">
+        <div class="page-head">
+          <div>
+            <h1>账号与画布</h1>
+            <p>即梦账号权益、授权状态与画布管理</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h2>即梦账号</h2></div>
+            <div id="accountDetail" class="kv-list"></div>
+            <div class="card-actions">
+              <button class="btn btn-primary btn-sm" id="btnAuthSwitch">切换账号</button>
+              <button class="btn btn-soft btn-sm" id="btnAuthLogin">重新授权当前账号</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>画布</h2></div>
+            <div id="canvasDetail" class="kv-list"></div>
+            <div class="card-actions">
+              <button class="btn btn-soft btn-sm" id="btnNewCanvas2">新建并绑定画布</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- 积分批准弹窗（WorkbenchDialog 规范） -->
+<div class="modal-mask hidden" id="approvalModal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-icon">i</span>
+        <div>
+          <h3>确认积分消耗</h3>
+          <p class="modal-sub">提交前请确认本次积分上限</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnCloseApproval">×</button>
+    </div>
+    <div class="modal-body" id="approvalBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-soft" id="btnCancelApproval">取消</button>
+      <button class="btn btn-primary" id="btnApprove">批准并继续生成</button>
+    </div>
+  </div>
+</div>
+
+<!-- 切换即梦账号弹窗 -->
+<div class="modal-mask hidden" id="authSwitchModal">
+  <div class="modal" role="dialog" aria-modal="true" style="max-width:540px">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-icon">i</span>
+        <div>
+          <h3>切换即梦账号</h3>
+          <p class="modal-sub">使用新账号扫码或登录授权，完成后自动生效</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnAuthSwitchClose">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="line-height:1.75;font-size:13px;color:var(--text-2,#5A5346)">
+        <div><b>1.</b> 系统已在浏览器打开即梦授权页（未弹出就点下方「打开授权页面」）。</div>
+        <div><b>2.</b> <b style="color:#B98A3E">若页面里已自动登录旧账号，请先在页面切换/退出登录，或直接用手机上新账号对应的即梦/抖音 App 扫码确认。</b></div>
+        <div><b>3.</b> 授权完成后这里会自动更新为新账号，并绑定新账号下的工作台画布。</div>
+      </div>
+      <div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:#F8F2E5;border:1px solid #E7DCC4;font-size:13px">
+        <div id="authSwitchStatus">正在准备授权…</div>
+        <div id="authSwitchCodeWrap" class="hidden" style="margin-top:6px;font-size:12px;color:#6B5427">授权码：<b id="authSwitchCode"></b></div>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn btn-soft btn-sm" id="authSwitchOpenLink" href="#" target="_blank" rel="noopener">打开授权页面</a>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-soft" id="btnAuthSwitchCancel">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用确认弹窗（替代浏览器原生 confirm） -->
+<div class="modal-mask hidden" id="wbConfirmModal">
+  <div class="modal modal-sm" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-icon" id="wbConfirmIcon">i</span>
+        <div>
+          <h3 id="wbConfirmTitle">确认操作</h3>
+          <p class="modal-sub" id="wbConfirmSubtitle"></p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnWbClose">×</button>
+    </div>
+    <div class="modal-body" id="wbConfirmBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-soft" id="btnWbCancel">取消</button>
+      <button class="btn btn-primary" id="btnWbOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+<script src="/static/app.js"></script>
+<script src="/static/clone.js"></script>
+<script src="/static/update.js"></script>
+</body>
+</html>

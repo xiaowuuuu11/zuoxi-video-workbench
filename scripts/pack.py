@@ -1,0 +1,70 @@
+"""打包 Windows 发行版 zip（仅包含运行所需文件，不含用户数据与密钥）。"""
+import os
+import sys
+import json
+import hashlib
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+pkg = json.load(open(os.path.join(ROOT, 'package.json'), encoding='utf-8'))
+version = pkg['version']
+ROOT_DIR = 'zuoxi-video-workbench'
+DIST = os.path.join(ROOT, 'dist')
+os.makedirs(DIST, exist_ok=True)
+ZIP_NAME = f'{ROOT_DIR}-{version}-win-x64.zip'
+ZIP_PATH = os.path.join(DIST, ZIP_NAME)
+
+FILES = [
+    'package.json',
+    'config.default.json',
+    'requirements.txt',
+    'README.md',
+    'run.bat',
+    'open-page.bat',
+    'check-update.bat',
+    '安装依赖.bat',
+    'server.js',
+    'clone-engine.js',
+    'vision.js',
+    'templates.js',
+    'analyze_assets.py',
+    'extract_frames.py',
+    'scripts/update-core.js',
+    'scripts/update.js',
+    'scripts/extract.py',
+    'bin/dreamina-canvas.exe',
+    'public/index.html',
+    'public/style.css',
+    'public/app.js',
+    'public/clone.js',
+    'public/update.js',
+    'assets/prompt-template.txt',
+    'assets/prompt-reference-sample.txt',
+]
+
+missing = [f for f in FILES if not os.path.isfile(os.path.join(ROOT, f))]
+if missing:
+    print(json.dumps({'ok': False, 'error': '缺少打包文件: ' + ', '.join(missing)}, ensure_ascii=False))
+    sys.exit(1)
+
+with zipfile.ZipFile(ZIP_PATH, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    for rel in FILES:
+        zf.write(os.path.join(ROOT, rel), f'{ROOT_DIR}/{rel}')
+
+h = hashlib.sha256()
+with open(ZIP_PATH, 'rb') as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+        h.update(chunk)
+sha = h.hexdigest()
+with open(os.path.join(DIST, 'checksums.txt'), 'w', encoding='utf-8') as f:
+    f.write(f'{sha}  {ZIP_NAME}\n')
+
+print(json.dumps({
+    'ok': True,
+    'version': version,
+    'zipPath': ZIP_PATH,
+    'zipName': ZIP_NAME,
+    'size': os.path.getsize(ZIP_PATH),
+    'sha256': sha,
+    'files': len(FILES)
+}, ensure_ascii=False, indent=2))

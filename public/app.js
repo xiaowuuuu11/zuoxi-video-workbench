@@ -1,0 +1,781 @@
+/* 左西视频工作台 · 前端主脚本（爆款视频复刻 / 任务历史 / 提示词模板 / 账号与画布） */
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  view: 'clone',
+  models: [],
+  config: {},
+  template: '',
+  templates: [],
+  activeTemplateId: '',
+  editTplId: null,
+  tplPreviewTimer: null,
+  account: null,
+  projectId: null,
+  jobs: [],
+  currentJob: null,
+  pollTimer: null,
+  pendingApproval: null,
+  approvalSource: 'clone',
+  activeJobId: null
+};
+
+/* ---------- 基础工具 ---------- */
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  let data;
+  try { data = await r.json(); } catch { data = { ok: false, error: '服务响应异常' }; }
+  if (!r.ok || data.ok === false) throw new Error(data.error || '请求失败');
+  return data;
+}
+function post(path, body) {
+  return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+}
+function put(path, body) {
+  return api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+}
+function del(path) { return api(path, { method: 'DELETE' }); }
+function toast(msg, type = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  $('toastWrap').appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const JOB_STATUS_TEXT = { submitted: '生成中', done: '已完成', failed: '失败', needs_approval: '待确认积分' };
+function jobStatusText(s) { return JOB_STATUS_TEXT[s] || s || ''; }
+function fmtTime(t) {
+  if (!t) return '-';
+  try { return new Date(t).toLocaleString('zh-CN', { hour12: false }); } catch { return String(t); }
+}
+
+/* ---------- 初始化 ---------- */
+/* ---------- 外观（深浅色）与侧栏折叠 ---------- */
+function applyAppearance(dark) {
+  document.documentElement.classList.toggle('dark', !!dark);
+  document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
+  const label = $('themeLabel'), track = $('toggleTrack'), ico = $('themeIco');
+  if (label) label.textContent = dark ? '深色模式' : '浅色模式';
+  if (track) track.classList.toggle('on', !!dark);
+  if (ico) ico.textContent = dark ? '☾' : '☀';
+}
+function initAppearance() {
+  let dark = false;
+  try { dark = localStorage.getItem('zxwb_appearance') === 'dark'; } catch {}
+  applyAppearance(dark);
+}
+function initSidebarCollapsed() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem('workbench_sidebar_collapsed') === '1'; } catch {}
+  document.body.classList.toggle('sidebar-collapsed', collapsed);
+}
+
+/* ---------- 通用确认弹窗（WorkbenchDialog） ---------- */
+function wbConfirm({ title = '确认操作', subtitle = '', body = '', okText = '确认', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const mask = $('wbConfirmModal');
+    $('wbConfirmTitle').textContent = title;
+    $('wbConfirmSubtitle').textContent = subtitle || '';
+    $('wbConfirmBody').innerHTML = body;
+    const icon = $('wbConfirmIcon');
+    icon.textContent = danger ? '!' : 'i';
+    icon.classList.toggle('danger', !!danger);
+    const ok = $('btnWbOk');
+    ok.textContent = okText;
+    ok.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+    mask.classList.remove('hidden');
+    const done = (val) => {
+      mask.classList.add('hidden');
+      ok.onclick = null;
+      $('btnWbCancel').onclick = null;
+      $('btnWbClose').onclick = null;
+      mask.onmousedown = null;
+      resolve(val);
+    };
+    ok.onclick = () => done(true);
+    $('btnWbCancel').onclick = () => done(false);
+    $('btnWbClose').onclick = () => done(false);
+    mask.onmousedown = (e) => { if (e.target === mask) done(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { window.removeEventListener('keydown', onKey, true); done(false); }
+      else if (e.key === 'Enter') { window.removeEventListener('keydown', onKey, true); done(true); }
+    };
+    window.addEventListener('keydown', onKey, true);
+  });
+}
+
+async function init() {
+  initAppearance();
+  initSidebarCollapsed();
+  bindEvents();
+  await Promise.all([loadConfig(), loadModels(), loadAccount(), loadCanvas(), loadTemplate(), loadJobs()]);
+  if (window.initClone) window.initClone();
+  const initial = (location.hash || '').replace('#', '');
+  const valid = ['clone', 'history', 'template', 'account'];
+  switchView(valid.includes(initial) ? initial : 'clone');
+}
+
+async function loadConfig() {
+  try {
+    const r = await api('/api/config');
+    state.config = r.config || {};
+  } catch (e) { toast('配置加载失败：' + e.message, 'error'); }
+}
+
+async function loadModels() {
+  try {
+    const r = await api('/api/models');
+    state.models = r.items || [];
+  } catch (e) { toast('模型列表加载失败：' + e.message, 'error'); }
+}
+
+async function loadAccount() {
+  try {
+    const r = await api('/api/account');
+    const a = r.account || {};
+    state.account = a;
+    const logged = r.status?.loggedIn ?? !!a.displayName;
+    $('accountName').textContent = a.displayName || (logged ? '已登录' : '未登录');
+    $('creditsText').textContent = (a.availableCredits ?? '--') + ' 积分';
+    $('authDot').className = 'dot' + (logged ? ' on' : '');
+    $('accountDetail').innerHTML = [
+      ['账号昵称', a.displayName || '-'],
+      ['会员状态', a.isVip ? '会员' : '非会员'],
+      ['可用积分', a.availableCredits ?? '-'],
+      ['登录状态', logged ? '已授权' : '未授权'],
+      ['区域 / 版本', `${r.status?.region || 'cn'} / ${r.status?.version || ''}`]
+    ].map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
+    updateCostUI('clone');
+    if (window.refreshCloneUI) window.refreshCloneUI();
+  } catch (e) { $('accountName').textContent = '连接失败'; }
+}
+
+async function loadCanvas() {
+  try {
+    const r = await api('/api/canvas');
+    const c = r.data?.currentCanvas?.canvas || r.data?.currentCanvas || null;
+    state.projectId = r.projectId || c?.projectId || null;
+    $('canvasId').textContent = state.projectId || '未绑定';
+    $('canvasDetail').innerHTML = [
+      ['当前画布 ID', state.projectId || '未绑定'],
+      ['画布名称', c?.name || '-'],
+      ['创建时间', c?.createdAt ? new Date(c.createdAt).toLocaleString('zh-CN') : '-']
+    ].map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
+  } catch (e) { $('canvasId').textContent = '查询失败'; }
+}
+
+async function createCanvas() {
+  try {
+    const r = await post('/api/canvas', { name: '即梦视频工作台' });
+    const newId = r.projectId || r.data?.project?.projectId || r.data?.projectId || null;
+    if (!newId) throw new Error(r.error || '未取得画布 ID');
+    state.projectId = newId;
+    $('canvasId').textContent = state.projectId;
+    toast('已新建并绑定画布', 'success');
+    loadCanvas();
+    if (window.refreshCloneUI) window.refreshCloneUI();
+  } catch (e) { toast('新建画布失败：' + e.message, 'error'); }
+}
+
+/* ---------- 动态积分报价（即梦 node quote 实时预估） ---------- */
+const quoteState = {
+  clone: { seq: 0, timer: null, result: null, loading: false }
+};
+window.quoteState = quoteState;
+
+function formatBalanceSub(r) {
+  const avail = Number(state.account?.availableCredits);
+  if (!Number.isFinite(avail)) return { text: '报价为即梦实时预估，以实际扣费为准', warn: false };
+  if (r && r.ok && r.credits != null) {
+    const left = avail - r.credits;
+    return left < 0
+      ? { text: `积分不足：当前余额 ${avail}，本次预计需要 ${r.credits} 积分`, warn: true }
+      : { text: `当前余额 ${avail} 积分 · 生成后约剩 ${left} 积分`, warn: false };
+  }
+  return { text: `当前余额 ${avail} 积分 · 以实际扣费为准`, warn: false };
+}
+
+function updateCostUI(page) {
+  const st = quoteState[page];
+  const val = $(page + 'CostValue'), badge = $(page + 'CostBadge'), sub = $(page + 'CostSub');
+  if (!val || !st) return;
+  const r = st.result;
+  val.classList.remove('loading', 'error');
+  badge.className = 'cost-badge';
+  sub.classList.remove('warn');
+  let subText = '', warn = false;
+
+  if (st.loading) {
+    val.textContent = '…'; val.classList.add('loading');
+    badge.textContent = '报价中'; badge.classList.add('estimating');
+    subText = '正在按当前模型与参数向即梦查询实时积分';
+  } else if (r && r.ok) {
+    if (r.credits != null) {
+      val.textContent = r.credits;
+      badge.textContent = r.estimated ? '参考报价' : '实时报价';
+      if (r.estimated) badge.classList.add('estimating');
+      const b = formatBalanceSub(r);
+      subText = b.text; warn = b.warn;
+    } else {
+      val.textContent = '—';
+      badge.textContent = '提交时报价'; badge.classList.add('estimating');
+      subText = r.note || '提交时由即梦实时报价';
+    }
+    if (r.adjustedRatio) subText += ` · 比例已自动调整为 ${r.adjustedRatio}`;
+    if (r.adjustedResolution) subText += ` · 分辨率已自动调整为 ${r.adjustedResolution}`;
+  } else if (r && r.vipRequired) {
+    val.textContent = '需 VIP'; val.classList.add('error');
+    badge.textContent = '当前账号不可用'; badge.classList.add('error');
+    subText = r.error || '所选模型或分辨率需要 VIP 会员'; warn = true;
+  } else if (r && r.error) {
+    val.textContent = '—'; val.classList.add('error');
+    badge.textContent = '报价失败'; badge.classList.add('error');
+    subText = r.error; warn = true;
+  } else {
+    val.textContent = '—';
+    badge.textContent = '';
+    subText = '上传素材并选择参数后自动报价';
+  }
+  sub.textContent = subText;
+  sub.classList.toggle('warn', warn);
+
+  const btn = $('btnCloneSubmit');
+  if (btn && !btn.disabled) {
+    const c = r && r.ok && r.credits != null ? r.credits : null;
+    const lbl = $('cloneSubmitLabel');
+    const text = c != null ? `开始复刻 · 预计 ${c} 积分` : '开始复刻';
+    if (lbl) lbl.textContent = text; else btn.textContent = text;
+  }
+}
+
+async function requestQuote(page, payload) {
+  const st = quoteState[page];
+  const seq = ++st.seq;
+  st.loading = true;
+  updateCostUI(page);
+  try {
+    const r = await post('/api/quote', payload);
+    if (seq !== st.seq) return null;
+    st.result = r;
+    return r;
+  } catch (e) {
+    if (seq !== st.seq) return null;
+    st.result = { ok: false, error: e.message || '报价请求失败' };
+    return st.result;
+  } finally {
+    if (seq === st.seq) {
+      st.loading = false;
+      updateCostUI(page);
+    }
+  }
+}
+
+function scheduleQuote(page, payloadFn, delay = 450) {
+  const st = quoteState[page];
+  if (!st) return;
+  if (st.timer) clearTimeout(st.timer);
+  st.timer = setTimeout(() => {
+    const payload = payloadFn();
+    if (!payload) {
+      st.seq++;
+      st.loading = false;
+      st.result = null;
+      updateCostUI(page);
+      return;
+    }
+    requestQuote(page, payload);
+  }, delay);
+}
+
+/* ---------- 积分批准弹窗 ---------- */
+function showApproval(quote, payload, source = 'clone') {
+  state.pendingApproval = payload;
+  state.approvalSource = source;
+  const q = quote || {};
+  $('approvalBody').innerHTML = `
+    <p>即梦需要对本次生成确认积分消费上限。</p>
+    <div class="kv-list" style="margin-top:10px">
+      <div class="kv-row"><span>模型</span><span>${esc(payload.model)}</span></div>
+      <div class="kv-row"><span>模式</span><span>${esc(payload.mode)}</span></div>
+      <div class="kv-row"><span>本次报价</span><span>${esc(q.estimate ?? '见服务端报价')}</span></div>
+      <div class="kv-row"><span>建议批准上限</span><span>${esc(q.minimumCreditCeiling ?? '按服务端报价')}</span></div>
+    </div>
+    <label class="field" style="margin-top:12px">
+      <span class="field-label">本次批准积分上限（可调整，不低于报价）</span>
+      <input type="number" id="approvalCeiling" min="0" step="1" value="${esc(q.minimumCreditCeiling ?? '')}" placeholder="输入积分上限" />
+    </label>
+    <p style="margin-top:10px;font-size:12px;color:var(--muted)">批准后将使用同一提交 ID 继续，不会重复创建任务。</p>`;
+  $('approvalModal').classList.remove('hidden');
+}
+function cancelApproval() {
+  $('approvalModal').classList.add('hidden');
+  state.pendingApproval = null;
+}
+
+/* ---------- 任务轮询 ---------- */
+async function pollJob(submitId) {
+  try {
+    const r = await post('/api/jobs/status', { submitId });
+    if (r.job) {
+      state.currentJob = r.job;
+      if (window.showCloneResult) window.showCloneResult(r.job);
+    }
+    if (r.done || r.failed) {
+      stopPolling();
+      toast(r.done ? '视频已生成，可预览下载' : '生成失败：' + (r.job?.error || '请查看任务详情'), r.done ? 'success' : 'error');
+      loadJobs();
+      loadAccount();
+    }
+  } catch (e) { stopPolling(); toast('状态查询失败：' + e.message, 'error'); }
+}
+function startPolling(sid) {
+  stopPolling();
+  state.pollTimer = setInterval(() => pollJob(sid), 4000);
+}
+function stopPolling() {
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+}
+
+/* ---------- 任务历史 & 右侧最近任务 ---------- */
+async function loadJobs() {
+  try {
+    const r = await api('/api/jobs');
+    state.jobs = r.jobs || [];
+    $('jobCount').textContent = state.jobs.length;
+    renderJobs();
+    renderRail();
+  } catch (e) { toast('历史加载失败：' + e.message, 'error'); }
+}
+
+function jobTitle(j) {
+  if (j.feature === 'depth') return '深度/白膜提取';
+  const modeLabel = j.mode === 'first_last_frame' ? '首尾帧' : j.mode === 'm2v' ? '多模态参考' : j.mode;
+  return `${j.model || '任务'} · ${modeLabel || ''}`;
+}
+
+function renderJobs() {
+  const box = $('jobsList');
+  if (!state.jobs.length) { box.innerHTML = '<div class="empty">暂无任务记录</div>'; return; }
+  box.innerHTML = state.jobs.map(j => {
+    const statusText = jobStatusText(j.status);
+    return `<div class="job-row">
+      ${j.outputFile ? `<video class="job-video" src="${esc(j.outputFile)}" muted playsinline preload="metadata"></video>` : '<div class="job-thumb"><span>—</span></div>'}
+      <div class="job-main">
+        <div class="job-title">${esc(jobTitle(j))} <span class="status-pill ${esc(j.status)}">${esc(statusText)}</span></div>
+        <div class="job-meta">${esc(fmtTime(j.createdAt))} · ${j.duration ? esc(j.duration + '秒 ' + (j.ratio || '')) : '时长随原片'} · ${esc(j.resolution || '')}${j.error ? ' · 错误：' + esc(j.error) : ''}</div>
+      </div>
+      <div class="job-actions">
+        ${j.outputFile ? `<a class="btn btn-soft btn-sm" href="${esc(j.outputFile)}" download>下载</a>` : ''}
+        ${j.status === 'submitted' ? `<button class="btn btn-soft btn-sm" data-refresh="${esc(j.submitId)}">查状态</button>` : ''}
+        <button class="btn btn-danger-soft btn-sm" data-del="${esc(j.id)}">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderRail() {
+  const box = $('railList');
+  if (!box) return;
+  const list = state.jobs.slice(0, 10);
+  if (!list.length) { box.innerHTML = '<div class="rail-empty">暂无</div>'; return; }
+  box.innerHTML = list.map(j => {
+    const sel = j.id === state.activeJobId;
+    const inner = j.outputFile
+      ? `<video src="${esc(j.outputFile)}" muted playsinline preload="metadata"></video>`
+      : `<span class="rail-ph">${j.status === 'failed' ? '!' : '…'}</span>`;
+    const overlay = j.status === 'done' ? '' :
+      (j.status === 'failed'
+        ? '<span class="rail-overlay failed">失败</span>'
+        : '<span class="rail-overlay running"><i class="mini-spin"></i>生成中</span>');
+    return `<button class="rail-card ${esc(j.status || '')}${sel ? ' selected' : ''}" data-rail-id="${esc(j.id)}" title="${esc(jobTitle(j))} · ${esc(jobStatusText(j.status))}">
+      ${inner}${overlay}
+    </button>`;
+  }).join('');
+}
+
+/* ---------- 提示词模板库（精简版） ---------- */
+function tplById(id) { return (state.templates || []).find(x => x.id === id) || null; }
+function guessTplKind(content, fallback) {
+  const c = String(content || '');
+  if (c.includes('全局视听DNA')) return 'dna';
+  if (/\{\{(动作镜头表|素材职责|用户要求|深度说明)\}\}/.test(c)) return 'compact';
+  return fallback || 'dna';
+}
+
+function renderTplSelects() {
+  if (window.refreshCloneTemplateSelect) window.refreshCloneTemplateSelect();
+}
+
+function renderTplList() {
+  const wrap = $('tplList');
+  if (!wrap) return;
+  $('tplCount').textContent = `${state.templates.length} 套`;
+  wrap.innerHTML = state.templates.map(t => {
+    const active = t.id === state.activeTemplateId;
+    const editing = t.id === state.editTplId;
+    return `<div class="tpl-item${editing ? ' editing' : ''}" data-tpl-id="${esc(t.id)}">
+      <b class="tpl-item-name">${esc(t.name)}</b>
+      ${active ? '<span class="tpl-badge active">默认</span>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function updateTplCounts() {
+  const el = $('txtTemplate');
+  if (el && $('tplCharCount')) $('tplCharCount').textContent = el.value.length + ' 字';
+}
+
+function resetTplDropText() {
+  if ($('tplDropTitle')) $('tplDropTitle').textContent = '拖入文件自动识别文字，或点击上传';
+  if ($('tplFileHint')) $('tplFileHint').textContent = '支持 Word（.docx）、TXT、MD（PDF 请先另存为 Word）';
+}
+
+function syncTplButtons(hasSaved) {
+  const isDefault = !!hasSaved && hasSaved.id === state.activeTemplateId;
+  $('btnTplSave').textContent = hasSaved ? '保存修改' : '保存为新模板';
+  $('btnTplActivate').disabled = !hasSaved || isDefault;
+  $('btnTplActivate').textContent = isDefault ? '已是默认' : '设为默认';
+  $('btnTplDelete').disabled = !hasSaved;
+}
+
+function fillTplEditor(t) {
+  state.editTplId = t?.id || null;
+  $('tplName').value = t?.name || '';
+  $('txtTemplate').value = t?.content || '';
+  $('tplEditTitle').textContent = t ? `编辑：${t.name}` : '新建模板';
+  syncTplButtons(t);
+  resetTplDropText();
+  $('tplSaveState').textContent = t ? '' : '新模板尚未保存';
+  updateTplCounts();
+  renderTplList();
+  if ($('tplPreviewFold')?.open) scheduleTplPreview(150);
+}
+
+function scheduleTplPreview(delay = 500) {
+  if (!$('tplPreviewFold')?.open) return;
+  if (state.tplPreviewTimer) clearTimeout(state.tplPreviewTimer);
+  state.tplPreviewTimer = setTimeout(() => { previewTpl().catch(() => {}); }, delay);
+}
+
+async function previewTpl() {
+  const content = $('txtTemplate').value;
+  if (!content.trim()) {
+    $('tplPreview').textContent = '（模板正文为空，输入文字或拖入文件后这里会显示填充效果）';
+    $('tplPreviewCount').textContent = '0 字';
+    return { prompt: '' };
+  }
+  const saved = tplById(state.editTplId);
+  const kind = guessTplKind(content, saved?.kind);
+  const r = await post('/api/templates/preview', { content, kind });
+  $('tplPreview').textContent = r.prompt || '';
+  $('tplPreviewCount').textContent = `${r.chars} 字`;
+  $('tplPreviewMeta').textContent = `示例素材预览 · 上限 ${r.limit} 字`;
+  return r;
+}
+
+async function saveTpl() {
+  const content = $('txtTemplate').value;
+  if (!content.trim()) { toast('模板内容不能为空', 'error'); return; }
+  const name = ($('tplName').value || '').trim() || '未命名模板';
+  const saved = tplById(state.editTplId);
+  const body = {
+    name,
+    content,
+    kind: guessTplKind(content, saved?.kind)
+  };
+  if (state.editTplId) body.id = state.editTplId;
+  const isCreate = !state.editTplId;
+  const r = await post('/api/templates', body);
+  await loadTemplate(r.item?.id);
+  toast(isCreate ? '已添加新模板' : '模板已保存', 'success');
+}
+
+async function loadTemplate(selectId) {
+  try {
+    const r = await api('/api/templates');
+    state.templates = r.items || [];
+    state.activeTemplateId = r.activeId || '';
+    const active = tplById(state.activeTemplateId) || state.templates[0] || null;
+    state.template = active?.content || '';
+    renderTplSelects();
+    let keep = null;
+    if (selectId && tplById(selectId)) keep = selectId;
+    else if (state.editTplId && tplById(state.editTplId)) keep = state.editTplId;
+    else if (active) keep = active.id;
+    fillTplEditor(keep ? tplById(keep) : null);
+  } catch (e) { toast('模板加载失败：' + e.message, 'error'); }
+}
+
+let tplImporting = false;
+async function importTemplateFile(file) {
+  if (tplImporting) return;
+  const ext = ('.' + (file.name.split('.').pop() || '')).toLowerCase();
+  const okExts = ['.docx', '.txt', '.md', '.markdown', '.csv', '.json', '.log', '.xml'];
+  if (ext === '.pdf') return toast('暂不支持直接读取 PDF，请另存为 Word（.docx）或 TXT 后再拖入', 'error');
+  if (!okExts.includes(ext)) return toast('不支持该格式，请拖入 .docx、.txt 或 .md 文件', 'error');
+
+  tplImporting = true;
+  const dz = $('tplDropZone');
+  dz?.classList.add('busy');
+  $('tplDropTitle').textContent = `正在识别「${file.name}」…`;
+  $('tplFileHint').textContent = '正在从文件中提取文字内容，请稍候';
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/templates/import', { method: 'POST', body: fd });
+    const r = await res.json();
+    if (!r.ok) throw new Error(r.error || '文件识别失败');
+
+    // 导入文件作为新模板草稿，避免覆盖正在查看的旧模板
+    state.editTplId = null;
+    $('tplEditTitle').textContent = '新建模板（来自文件）';
+    $('tplName').value = r.baseName || '';
+    $('txtTemplate').value = r.text;
+    $('tplSaveState').textContent = `已识别 ${r.chars} 字，尚未保存`;
+    syncTplButtons(null);
+    $('tplDropTitle').textContent = `已识别「${r.fileName}」`;
+    $('tplFileHint').textContent = '文字已填入下方正文，点「保存为新模板」即可加入模板库';
+    updateTplCounts();
+    scheduleTplPreview(250);
+    renderTplList();
+    toast(`已识别 ${r.chars} 字，点「保存为新模板」即可添加`, 'success');
+  } catch (e) {
+    $('tplDropTitle').textContent = '文件识别失败';
+    $('tplFileHint').textContent = e.message || String(e);
+    toast('识别失败：' + (e.message || e), 'error');
+  } finally {
+    tplImporting = false;
+    dz?.classList.remove('busy');
+  }
+}
+
+function bindTemplateEvents() {
+  if (!$('tplList')) return;
+  $('tplList').addEventListener('click', (e) => {
+    const it = e.target.closest('[data-tpl-id]');
+    if (!it) return;
+    const t = tplById(it.dataset.tplId);
+    if (t) fillTplEditor(t);
+  });
+  $('txtTemplate').addEventListener('input', () => {
+    updateTplCounts();
+    $('tplSaveState').textContent = '有未保存的修改';
+    scheduleTplPreview(700);
+  });
+  $('tplName').addEventListener('input', () => { $('tplSaveState').textContent = '有未保存的修改'; });
+  $('tplPreviewFold').addEventListener('toggle', () => {
+    if ($('tplPreviewFold').open) previewTpl().catch(() => {});
+  });
+  $('btnTplPreview').addEventListener('click', (e) => {
+    e.preventDefault();
+    previewTpl().catch(err => toast('预览失败：' + err.message, 'error'));
+  });
+  $('btnTplSave').addEventListener('click', () => saveTpl().catch(e => toast('保存失败：' + e.message, 'error')));
+  $('btnTplNew').addEventListener('click', () => {
+    fillTplEditor(null);
+    $('tplName').focus();
+  });
+
+  // 上传 / 拖入模板文件自动识别文字
+  const tplDz = $('tplDropZone');
+  const tplInp = $('tplFileInput');
+  if (tplDz && tplInp) {
+    tplDz.addEventListener('click', () => { if (!tplImporting) tplInp.click(); });
+    tplInp.addEventListener('change', () => {
+      const f = tplInp.files && tplInp.files[0];
+      if (f) importTemplateFile(f);
+      tplInp.value = '';
+    });
+  }
+  for (const zone of [tplDz, $('txtTemplate')].filter(Boolean)) {
+    zone.addEventListener('dragover', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      tplDz?.classList.add('dragover');
+    });
+    zone.addEventListener('dragleave', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      tplDz?.classList.remove('dragover');
+    });
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      tplDz?.classList.remove('dragover');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) importTemplateFile(f);
+    });
+  }
+  $('btnTplActivate').addEventListener('click', async () => {
+    if (!state.editTplId) return;
+    try {
+      await post('/api/templates/active', { id: state.editTplId });
+      await loadTemplate(state.editTplId);
+      toast('已设为当前使用', 'success');
+    } catch (e) { toast('设置失败：' + e.message, 'error'); }
+  });
+  $('btnTplDelete').addEventListener('click', async () => {
+    if (!state.editTplId) return;
+    const t = tplById(state.editTplId);
+    if (!t) return;
+    if (!await wbConfirm({
+      title: '删除这套模板？',
+      subtitle: `模板：${t.name}`,
+      body: '删除后不可恢复，已生成的提示词不受影响。',
+      okText: '删除', danger: true
+    })) return;
+    try {
+      await del('/api/templates?id=' + encodeURIComponent(t.id));
+      state.editTplId = null;
+      await loadTemplate();
+      toast('模板已删除', 'success');
+    } catch (e) { toast('删除失败：' + e.message, 'error'); }
+  });
+}
+
+/* ---------- 视图切换与事件 ---------- */
+function switchView(view) {
+  state.view = view;
+  document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+  $('view-' + view).classList.remove('hidden');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
+  $('sidebar').classList.remove('open');
+  if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  if (view === 'history') loadJobs();
+  if (view === 'account') { loadAccount(); loadCanvas(); }
+  if (view === 'template') loadTemplate();
+}
+
+function bindEvents() {
+  document.querySelectorAll('.nav-item').forEach(n => n.addEventListener('click', () => switchView(n.dataset.view)));
+  $('mobileMenu').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  $('btnCollapseSidebar').addEventListener('click', () => {
+    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    try { localStorage.setItem('workbench_sidebar_collapsed', collapsed ? '1' : '0'); } catch {}
+  });
+  $('btnThemeToggle').addEventListener('click', () => {
+    const dark = !document.documentElement.classList.contains('dark');
+    applyAppearance(dark);
+    try { localStorage.setItem('zxwb_appearance', dark ? 'dark' : 'light'); } catch {}
+  });
+  bindTemplateEvents();
+
+  $('btnRefreshJobs').addEventListener('click', loadJobs);
+  $('jobsList').addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-del]');
+    const refreshBtn = e.target.closest('[data-refresh]');
+    if (delBtn) {
+      const ok = await wbConfirm({ title: '删除这条任务记录？', body: '仅从本机任务历史中移除该条记录。', okText: '删除', danger: true });
+      if (!ok) return;
+      await post('/api/jobs/delete', { id: delBtn.dataset.del });
+      loadJobs();
+    } else if (refreshBtn) {
+      toast('正在查询状态…');
+      const r = await post('/api/jobs/status', { submitId: refreshBtn.dataset.refresh });
+      if (r.done || r.failed) toast(r.done ? '生成完成' : '生成失败', r.done ? 'success' : 'error');
+      loadJobs();
+    }
+  });
+  $('railList').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-rail-id]');
+    if (!card) return;
+    state.activeJobId = card.dataset.railId;
+    const j = state.jobs.find(x => x.id === state.activeJobId);
+    switchView('clone');
+    renderRail();
+    if (j && window.showCloneResult && j.feature !== 'depth') window.showCloneResult(j);
+    else toast('深度提取记录请在任务历史中查看');
+  });
+  $('btnRailAll').addEventListener('click', () => switchView('history'));
+
+  $('btnNewCanvas').addEventListener('click', createCanvas);
+  $('btnNewCanvas2').addEventListener('click', createCanvas);
+  // 切换即梦账号
+  let authSwitchTimer = null;
+  const closeAuthSwitchModal = async (cancelRemote) => {
+    if (authSwitchTimer) { clearInterval(authSwitchTimer); authSwitchTimer = null; }
+    $('authSwitchModal')?.classList.add('hidden');
+    if (cancelRemote) { try { await post('/api/auth/switch/cancel'); } catch {} }
+    await loadAccount();
+  };
+  $('btnAuthSwitch')?.addEventListener('click', async () => {
+    const ok = await wbConfirm({
+      title: '切换到其他即梦账号？',
+      subtitle: '当前账号：' + (state.account?.displayName || '未登录'),
+      body: '确认后将发起新账号授权：授权期间当前登录会暂时失效，你在浏览器或手机 App 上用新账号确认后，工作台会自动登录新账号并绑定新账号的画布。',
+      okText: '继续切换'
+    });
+    if (!ok) return;
+    $('authSwitchModal').classList.remove('hidden');
+    $('authSwitchStatus').textContent = '正在发起新账号授权，请稍候…';
+    $('authSwitchCodeWrap').classList.add('hidden');
+    $('authSwitchOpenLink').setAttribute('href', '#');
+    try {
+      const r = await post('/api/auth/switch/start');
+      if (r.directSuccess) {
+        closeAuthSwitchModal(false);
+        await loadAccount(); await loadCanvas();
+        return toast('已切换并登录成功', 'success');
+      }
+      if (!r.ok || !r.verificationUrl) throw new Error(r.error || '未获取到授权链接');
+      $('authSwitchOpenLink').setAttribute('href', r.verificationUrl);
+      if (r.userCode) {
+        $('authSwitchCodeWrap').classList.remove('hidden');
+        $('authSwitchCode').textContent = r.userCode;
+      }
+      $('authSwitchStatus').textContent = '等待你在浏览器/手机上确认授权（请确认授权的是新账号）…';
+      if (authSwitchTimer) clearInterval(authSwitchTimer);
+      authSwitchTimer = setInterval(async () => {
+        try {
+          const st = await api('/api/auth/switch/status');
+          if (st.state === 'success') {
+            clearInterval(authSwitchTimer); authSwitchTimer = null;
+            state.projectId = st.projectId || null;
+            $('authSwitchModal').classList.add('hidden');
+            await loadAccount();
+            await loadCanvas();
+            toast('已切换到账号：' + (st.account?.displayName || '新账号'), 'success');
+          } else if (st.state === 'error') {
+            clearInterval(authSwitchTimer); authSwitchTimer = null;
+            $('authSwitchStatus').textContent = '授权未完成：' + (st.error || '已取消或超时');
+            toast('切换未完成：' + (st.error || ''), 'error');
+          }
+        } catch {}
+      }, 2000);
+    } catch (e) {
+      $('authSwitchStatus').textContent = '发起失败：' + (e.message || e);
+      toast('发起切换失败：' + (e.message || e), 'error');
+    }
+  });
+  $('btnAuthSwitchClose')?.addEventListener('click', () => closeAuthSwitchModal(false));
+  $('btnAuthSwitchCancel')?.addEventListener('click', () => closeAuthSwitchModal(true));
+  $('authSwitchModal')?.addEventListener('mousedown', (e) => { if (e.target === $('authSwitchModal')) closeAuthSwitchModal(true); });
+  $('btnAuthLogin').addEventListener('click', async () => {
+    toast('正在发起授权，请查看浏览器…');
+    try { const r = await post('/api/auth/login'); await loadAccount(); toast(r.ok ? '授权成功' : (r.error || '授权未完成'), r.ok ? 'success' : 'error'); }
+    catch (e) { toast('授权失败：' + e.message, 'error'); }
+  });
+
+  $('btnCloseApproval').addEventListener('click', cancelApproval);
+  $('btnCancelApproval').addEventListener('click', cancelApproval);
+  $('approvalModal').addEventListener('mousedown', (e) => { if (e.target === $('approvalModal')) cancelApproval(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('approvalModal').classList.contains('hidden')) cancelApproval();
+  });
+  $('btnApprove').addEventListener('click', () => {
+    const ceiling = $('approvalCeiling')?.value;
+    const p = state.pendingApproval;
+    $('approvalModal').classList.add('hidden');
+    if (!p) return;
+    if (window.submitClone) window.submitClone(ceiling ? Number(ceiling) : null, p.submitId);
+  });
+}
+
+window.wbConfirm = wbConfirm;
+window.jobStatusText = jobStatusText;
+window.fmtTime = fmtTime;
+
+if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
+else init();

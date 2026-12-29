@@ -1,0 +1,170 @@
+// 左西视频工作台 - 自动更新器
+// 用法: node scripts/update.js [--check | --prepare | --apply | --check-and-apply] [--force]
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+const core = require('./update-core');
+
+const args = process.argv.slice(2);
+const force = args.includes('--force');
+const CACHE = path.join(os.tmpdir(), 'zuoxi-video-workbench-update');
+const PREPARED = path.join(CACHE, 'prepared.json');
+const STAGING = path.join(CACHE, 'staging');
+const PROTECTED = new Set([
+  'data', 'config.json', 'server.log', '.git', '.gitignore',
+  '.pending-update.json', '.update-cache', '.update-staging',
+  'dist', 'release-assets', 'node_modules'
+]);
+
+function log(obj) {
+  process.stdout.write(JSON.stringify(obj, null, 2) + '\n');
+}
+function fail(msg, code = 1) {
+  log({ ok: false, error: msg });
+  process.exit(code);
+}
+function pythonExe() {
+  return process.env.PYTHON || 'python';
+}
+function runPython(script, argv) {
+  const r = spawnSync(pythonExe(), [script, ...argv], { encoding: 'utf8', cwd: core.APP_ROOT });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error((r.stderr || r.stdout || 'Python 执行失败').trim().slice(-600));
+  return r.stdout;
+}
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+function copyTree(src, dst, base = '') {
+  for (const name of fs.readdirSync(src)) {
+    const rel = base ? `${base}/${name}` : name;
+    const top = (rel.split('/')[0]);
+    if (PROTECTED.has(top)) continue;
+    const s = path.join(src, name);
+    const d = path.join(dst, name);
+    const st = fs.statSync(s);
+    if (st.isDirectory()) {
+      fs.mkdirSync(d, { recursive: true });
+      copyTree(s, d, rel);
+    } else {
+      fs.mkdirSync(path.dirname(d), { recursive: true });
+      fs.copyFileSync(s, d);
+    }
+  }
+}
+function isServerRunning() {
+  return core.httpGet('http://127.0.0.1:8765/api/health', { timeoutMs: 1500 })
+    .then(r => r.status === 200)
+    .catch(() => false);
+}
+async function prepare() {
+  const info = await core.buildUpdateInfo();
+  if (!info.ok) throw new Error(info.error || '检查更新失败');
+  if (!force && !info.updateAvailable) {
+    return { ok: true, upToDate: true, currentVersion: info.currentVersion, latestVersion: info.latestVersion };
+  }
+  if (!info.asset) throw new Error('最新版本没有可下载的 Windows 安装包（zip）');
+  fs.mkdirSync(CACHE, { recursive: true });
+  const zipPath = path.join(CACHE, path.basename(info.asset.downloadUrl.split('?')[0]) || `update-${info.latestVersion}.zip`);
+  const downloadUrl = info.asset.downloadUrl;
+
+  let expectedHash = null;
+  if (info.checksumAsset) {
+    try {
+      const cr = await core.httpGet(info.checksumAsset, { timeoutMs: 15000 });
+      if (cr.status === 200) {
+        const text = cr.body.toString('utf8');
+        const line = text.split(/\r?\n/).find(l => l.trim().endsWith(info.asset.name));
+        if (line) expectedHash = line.trim().split(/\s+/)[0].toLowerCase();
+      }
+    } catch {}
+  }
+
+  const dl = await core.httpGet(downloadUrl, { timeoutMs: 180000 });
+  if (dl.status !== 200) throw new Error(`下载更新包失败（HTTP ${dl.status}）`);
+  fs.writeFileSync(zipPath, dl.body);
+  const actualHash = sha256File(zipPath);
+  if (expectedHash && expectedHash !== actualHash) {
+    fs.unlinkSync(zipPath);
+    throw new Error('更新包校验失败（SHA256 不匹配），已取消安装');
+  }
+  const prepared = {
+    ok: true, version: info.latestVersion, previousVersion: info.currentVersion,
+    zipPath, sha256: actualHash, assetName: info.asset.name,
+    releaseNotes: info.releaseNotes, htmlUrl: info.htmlUrl,
+    preparedAt: new Date().toISOString()
+  };
+  fs.writeFileSync(PREPARED, JSON.stringify(prepared, null, 2), 'utf8');
+  return prepared;
+}
+async function apply() {
+  if (!fs.existsSync(PREPARED)) throw new Error('没有待安装的更新包，请先执行 --prepare');
+  const prepared = JSON.parse(fs.readFileSync(PREPARED, 'utf8'));
+  const current = core.getVersion();
+  if (!force && core.compareVersions(prepared.version, current) <= 0) {
+    fs.unlinkSync(PREPARED);
+    return { ok: true, upToDate: true, currentVersion: current };
+  }
+  if (await isServerRunning()) {
+    throw new Error('工作台仍在运行，请先关闭工作台窗口后再安装更新');
+  }
+  if (!fs.existsSync(prepared.zipPath)) throw new Error('更新包文件不存在：' + prepared.zipPath);
+
+  fs.rmSync(STAGING, { recursive: true, force: true });
+  fs.mkdirSync(STAGING, { recursive: true });
+  runPython(path.join(__dirname, 'extract.py'), [prepared.zipPath, STAGING]);
+
+  let sourceRoot = STAGING;
+  const inner = path.join(STAGING, 'zuoxi-video-workbench');
+  if (fs.existsSync(inner)) sourceRoot = inner;
+
+  // 备份用户配置
+  const cfg = path.join(core.APP_ROOT, 'config.json');
+  if (fs.existsSync(cfg)) {
+    const backupDir = path.join(core.APP_ROOT, 'data', '.backup');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.copyFileSync(cfg, path.join(backupDir, `config-${Date.now()}.json`));
+  }
+  copyTree(sourceRoot, core.APP_ROOT);
+
+  // 记录更新历史
+  const dataDir = path.join(core.APP_ROOT, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const histFile = path.join(dataDir, 'update-history.json');
+  let history = [];
+  try { history = JSON.parse(fs.readFileSync(histFile, 'utf8')); } catch {}
+  if (!Array.isArray(history)) history = [];
+  history.unshift({ from: prepared.previousVersion || current, to: prepared.version, at: new Date().toISOString(), asset: prepared.assetName });
+  fs.writeFileSync(histFile, JSON.stringify(history.slice(0, 30), null, 2), 'utf8');
+
+  fs.rmSync(STAGING, { recursive: true, force: true });
+  try { fs.unlinkSync(PREPARED); } catch {}
+  return { ok: true, updated: true, from: prepared.previousVersion || current, to: prepared.version };
+}
+
+(async () => {
+  try {
+    if (args.includes('--check')) {
+      return log(await core.buildUpdateInfo());
+    }
+    if (args.includes('--prepare')) {
+      const r = await prepare();
+      log(r);
+      if (args.includes('--require-update') && r.upToDate) process.exit(2);
+      return;
+    }
+    if (args.includes('--apply')) {
+      return log(await apply());
+    }
+    if (args.includes('--check-and-apply')) {
+      const p = await prepare();
+      if (p.upToDate) return log(p);
+      return log(await apply());
+    }
+    log({ ok: true, usage: 'node scripts/update.js [--check | --prepare | --apply | --check-and-apply] [--force]' });
+  } catch (e) {
+    fail(e.message || String(e));
+  }
+})();

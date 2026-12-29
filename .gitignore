@@ -1,0 +1,21 @@
+# 用户运行数据（不入库）
+data/
+config.json
+server.log
+*.log
+.pending-update.json
+.update-cache/
+.update-staging/
+*.tmp
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+
+# 本地发布产物
+dist/
+release-assets/

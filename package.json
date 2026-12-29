@@ -1,0 +1,23 @@
+{
+  "name": "zuoxi-video-workbench",
+  "version": "0.1.0",
+  "description": "左西视频工作台 - 本地 AI 视频创作与爆款复刻工作台",
+  "private": true,
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check-update": "node scripts/update.js --check",
+    "apply-update": "node scripts/update.js --apply",
+    "pack": "node scripts/pack.js",
+    "release": "node scripts/release.js"
+  },
+  "update": {
+    "repo": "xiaowuuuu11/zuoxi-video-workbench",
+    "channel": "stable",
+    "autoCheckOnStart": true,
+    "assetPrefix": "zuoxi-video-workbench-"
+  }
+}

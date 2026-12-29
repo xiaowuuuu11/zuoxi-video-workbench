@@ -8,6 +8,7 @@ const clone = {
   visionError: null,
   duration: null,
   durationReason: '',
+  durationManual: false,
   imageLimit: 2,
   useDepth: true,
   depth: { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null },
@@ -93,16 +94,57 @@ function computeCloneImageLimit() {
   return capForMode(ms, uiMode);
 }
 
-function computeCloneDuration() {
+function cloneDurationRange() {
   const { ms } = cloneSpecInfo();
-  const r = durationRangeOfJs(ms?.duration);
-  const raw = clone.videoDuration || Number(state.config.defaults?.duration) || 8;
-  const clamped = Math.min(r.max, Math.max(r.min, raw));
-  let v = r.min + Math.round((clamped - r.min) / (r.step || 1)) * (r.step || 1);
+  return durationRangeOfJs(ms?.duration);
+}
+
+function snapCloneDuration(v) {
+  const r = cloneDurationRange();
+  const raw = Number(v);
+  const clamped = Math.min(r.max, Math.max(r.min, Number.isFinite(raw) ? raw : r.min));
+  let out = r.min + Math.round((clamped - r.min) / (r.step || 1)) * (r.step || 1);
   if (r.values && r.values.length) {
-    v = r.values.reduce((best, cur) => Math.abs(cur - clamped) < Math.abs(best - clamped) ? cur : best, r.values[0]);
+    out = r.values.reduce((best, cur) => Math.abs(cur - clamped) < Math.abs(best - clamped) ? cur : best, r.values[0]);
   }
-  return Math.min(r.max, Math.max(r.min, v));
+  return Math.min(r.max, Math.max(r.min, out));
+}
+
+function computeCloneDuration() {
+  const raw = clone.videoDuration || Number(state.config.defaults?.duration) || 8;
+  return snapCloneDuration(raw);
+}
+
+function setManualDuration(v) {
+  const r = cloneDurationRange();
+  const next = snapCloneDuration(v);
+  clone.durationManual = true;
+  clone.duration = next;
+  clone.durationReason = '';
+  const input = $c('cloneDurationInput');
+  if (input) input.value = next;
+  if ($c('btnDurUp')) $c('btnDurUp').disabled = next >= r.max;
+  if ($c('btnDurDown')) $c('btnDurDown').disabled = next <= r.min;
+  scheduleCloneQuote(250);
+}
+
+function stepCloneDuration(dir) {
+  const r = cloneDurationRange();
+  const input = $c('cloneDurationInput');
+  const cur = Number(input?.value ?? clone.duration);
+  let next;
+  if (r.values && r.values.length) {
+    const vals = r.values;
+    let idx = vals.findIndex(v => v >= cur);
+    if (idx < 0) idx = vals.length - 1;
+    const target = idx + dir;
+    if (target < 0 || target >= vals.length) return;
+    next = vals[target];
+  } else {
+    next = snapCloneDuration(cur + dir * (r.step || 1));
+    if (next === cur) return;
+  }
+  setManualDuration(next);
 }
 
 /* ---------- 模型选择器（模糊搜索 + 分组下拉） ---------- */
@@ -427,11 +469,6 @@ function updateCloneCapacity() {
     : `参考视频 ×1 + 图 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '');
   const depthLabel = $c('cloneDepthUseLabel');
   if (depthLabel) depthLabel.textContent = '用深度参考';
-  const durText = durTextOf(ms) || '-';
-  $c('cloneParamNote').innerHTML =
-    '<div>' + esc(m?.displayName || model) + ' · ' + esc(modeLabel) + ' · 图上限 ' + clone.imageLimit + ' · 时长 ' + esc(durText) + '</div>' +
-    (overflow ? '<div class="warn">超出 ' + overflow + ' 张，仅送入前 ' + clone.imageLimit + ' 张</div>' : '') +
-    (uiMode === 'm2v' && !state.account?.isVip ? '<div class="warn">多模态参考需 VIP，请选「首帧图生视频」</div>' : '');
 
   const ratios = (ms.ratio || ['9:16']).filter(r => r !== 'adaptive');
   const selRatio = $c('cloneSelRatio');
@@ -446,10 +483,22 @@ function updateCloneCapacity() {
 }
 
 function renderCloneDuration() {
-  if (!clone.durationReason || !clone.videoDuration) clone.duration = computeCloneDuration();
-  const ref = clone.videoDuration ? `参考视频 ${Number(clone.videoDuration).toFixed(1)} 秒` : '待上传参考视频';
-  const reason = clone.durationReason || `${ref} → 自动匹配 ${clone.duration} 秒（按当前模型时长规格，不可人工选择）`;
-  $c('cloneAutoDuration').innerHTML = `<strong>${clone.duration} 秒</strong><span class="auto-duration-reason">${esc(reason)}</span>`;
+  const r = cloneDurationRange();
+  const input = $c('cloneDurationInput');
+  if (input) {
+    input.min = r.min;
+    input.max = r.max;
+    input.step = r.step || 1;
+  }
+  if (clone.durationManual) {
+    clone.duration = snapCloneDuration(clone.duration ?? computeCloneDuration());
+  } else {
+    if (!clone.durationReason || !clone.videoDuration) clone.duration = computeCloneDuration();
+    else clone.duration = snapCloneDuration(clone.duration);
+  }
+  if (input) input.value = clone.duration;
+  if ($c('btnDurUp')) $c('btnDurUp').disabled = clone.duration >= r.max;
+  if ($c('btnDurDown')) $c('btnDurDown').disabled = clone.duration <= r.min;
 }
 
 function renderCloneImages() {
@@ -502,7 +551,8 @@ async function cloneUploadAsset(kind, file) {
       clone.video = r;
       clone.videoDuration = null;
       clone.durationReason = '';
-      // 换参考视频后旧深度视频失效
+      clone.durationManual = false;
+      // 换参考视频后旧深度视频与旧的手动时长失效，重新按新视频自动识别
       resetCloneDepth();
       const box = $c('cloneBoxVideo');
       box.classList.add('filled');
@@ -516,6 +566,7 @@ async function cloneUploadAsset(kind, file) {
       probe.onloadedmetadata = () => {
         clone.videoDuration = probe.duration;
         clone.durationReason = '';
+        clone.durationManual = false;
         renderCloneDuration();
         updateCloneCapacity();
       };
@@ -739,8 +790,10 @@ async function cloneAnalyzeAndPrompt() {
     clone.analysis = r.analysis;
     clone.visionInfo = r.vision || null;
     clone.visionError = r.visionError || null;
-    clone.duration = r.duration;
-    clone.durationReason = r.durationReason;
+    if (!clone.durationManual) {
+      clone.duration = r.duration;
+      clone.durationReason = r.durationReason;
+    }
     clone.imageLimit = r.imageLimit;
     renderCloneDuration();
     renderCloneAnalysis(r.analysis);
@@ -748,7 +801,7 @@ async function cloneAnalyzeAndPrompt() {
     updateCloneCapacity();
     await cloneGeneratePrompt();
     const s = r.analysis.summary || {};
-    toast(`分析完成：豆包已识别 ${s.validCount ?? 0} 张参考图与视频分镜，自动时长 ${r.duration} 秒`, 'success');
+    toast(`分析完成：豆包已识别 ${s.validCount ?? 0} 张参考图与视频分镜${clone.durationManual ? '' : `，自动时长 ${r.duration} 秒`}`, 'success');
     if (r.visionError) toast('豆包未生效：' + r.visionError, 'error');
   } catch (e) {
     if (warnEl) { warnEl.textContent = '分析未完成：' + e.message; warnEl.classList.remove('hidden'); }
@@ -804,10 +857,10 @@ function cloneQuotePayload() {
   if (!clone.video?.nodeId || !images.length) return null;
   const duration = clone.duration || computeCloneDuration();
   const ratio = $c('cloneSelRatio').value;
-  const base = { model, mode, ratio, resolution: cloneResolution(), duration, projectId: state.projectId, prompt: '爆款视频复刻' };
+  const base = { model, mode, ratio, resolution: cloneResolution(), duration, durationManual: clone.durationManual, projectId: state.projectId, prompt: '爆款视频复刻' };
   if (uiMode === 'first_last_frame') return { ...base, mode: 'first_last_frame', imageRefs: images, videoRef: null, autoDuration: false };
-  if (uiMode === 'm2v_image') return { ...base, mode: 'm2v', imageRefs: images, videoRef: null, autoDuration: true, videoDuration: clone.videoDuration };
-  return { ...base, mode: 'm2v', imageRefs: images, videoRef: cloneVideoRef(), autoDuration: true, videoDuration: clone.videoDuration };
+  if (uiMode === 'm2v_image') return { ...base, mode: 'm2v', imageRefs: images, videoRef: null, autoDuration: !clone.durationManual, videoDuration: clone.durationManual ? null : clone.videoDuration };
+  return { ...base, mode: 'm2v', imageRefs: images, videoRef: cloneVideoRef(), autoDuration: !clone.durationManual, videoDuration: clone.durationManual ? null : clone.videoDuration };
 }
 
 function scheduleCloneQuote(delay = 400) {
@@ -838,11 +891,16 @@ async function submitClone(creditCeiling = null, submitId = null) {
     ratio: $c('cloneSelRatio').value,
     resolution: cloneResolution(),
     duration: clone.duration || computeCloneDuration(),
-    autoDuration: true,
-    videoDuration: clone.videoDuration,
+    durationManual: clone.durationManual,
+    autoDuration: !clone.durationManual,
+    videoDuration: clone.durationManual ? null : clone.videoDuration,
     imageRefs: clone.images.slice(0, clone.imageLimit).map(x => 'node:' + x.nodeId).filter(Boolean),
     videoRef: uiMode === 'm2v' ? cloneVideoRef() : null,
     brief: $c('cloneBrief').value.trim(),
+    assets: {
+      video: clone.video ? { nodeId: clone.video.nodeId, fileName: clone.video.fileName } : null,
+      images: clone.images.map(x => ({ nodeId: x.nodeId, fileName: x.fileName }))
+    },
     analysisSummary: clone.analysis?.summary || null,
     useDepth: uiMode === 'm2v' && cloneUseDepth(),
     projectId: state.projectId,
@@ -885,7 +943,56 @@ async function submitClone(creditCeiling = null, submitId = null) {
   }
 }
 
-function showCloneResult(job) {
+/* ---------- 生成中进度：转圈 + 进度条 + 阶段 + 用时 ---------- */
+let genProgressTimer = null;
+let genProgressJobId = null;
+let genProgressStartedAt = 0;
+
+function clearGenProgress() {
+  if (genProgressTimer) { clearInterval(genProgressTimer); genProgressTimer = null; }
+  genProgressJobId = null;
+}
+
+function renderGenProgress(job, data) {
+  const media = $c('cloneResultMedia');
+  if (!media) return;
+  const sid = job.submitId || job.id || 'pending';
+  const st = String(data?.state || '').toLowerCase();
+  const stage = /queue|pending|wait/.test(st) ? '排队中…' : /run|process|generat/.test(st) ? '正在生成视频…' : '视频生成中…';
+  const pct = Number(data?.progress ?? data?.percent ?? data?.progressPercent);
+  const hasPct = Number.isFinite(pct) && pct > 0 && pct <= 100;
+  const elapsed = () => Math.max(0, Math.floor((Date.now() - genProgressStartedAt) / 1000));
+
+  if (genProgressJobId !== sid || !$c('genStage')) {
+    clearGenProgress();
+    genProgressJobId = sid;
+    genProgressStartedAt = Date.now();
+    media.innerHTML = '<div class="result-media-ph">' +
+      '<span class="gen-spin"></span>' +
+      '<div class="gen-bar' + (hasPct ? '' : ' indeterminate') + '" id="genBar"><div class="gen-bar-fill" id="genBarFill"' + (hasPct ? ' style="width:' + pct + '%"' : '') + '></div></div>' +
+      '<p class="gen-stage" id="genStage">' + esc(stage) + '</p>' +
+      '<p class="gen-elapsed" id="genElapsed">已用时 0 秒</p>' +
+      '</div>';
+    genProgressTimer = setInterval(() => {
+      const el = $c('genElapsed');
+      if (!el) return;
+      const bar = $c('genBar'), fill = $c('genBarFill');
+      const p = bar && fill && !bar.classList.contains('indeterminate') ? Math.round(parseFloat(fill.style.width) || 0) : 0;
+      el.textContent = (p ? p + '% · ' : '') + '已用时 ' + elapsed() + ' 秒';
+    }, 1000);
+  } else {
+    const stageEl = $c('genStage');
+    if (stageEl) stageEl.textContent = stage;
+    if (hasPct) {
+      $c('genBar')?.classList.remove('indeterminate');
+      if ($c('genBarFill')) $c('genBarFill').style.width = pct + '%';
+      const el = $c('genElapsed');
+      if (el) el.textContent = Math.round(pct) + '% · 已用时 ' + elapsed() + ' 秒';
+    }
+  }
+}
+
+function showCloneResult(job, data = null) {
   if (!job) return;
   const emptyCard = $c('cloneResultEmpty');
   if (emptyCard) emptyCard.classList.add('hidden');
@@ -896,9 +1003,13 @@ function showCloneResult(job) {
   pill.textContent = ({ submitted: '生成中', done: '已完成', failed: '失败', needs_approval: '待确认积分' })[job.status] || job.status;
   const media = $c('cloneResultMedia');
   if (job.outputFile) {
+    clearGenProgress();
     media.innerHTML = `<video src="${esc(job.outputFile)}" controls autoplay loop muted playsinline></video>`;
+  } else if (job.status === 'failed') {
+    clearGenProgress();
+    media.innerHTML = '<div class="result-media-ph"><p>生成失败</p></div>';
   } else {
-    media.innerHTML = `<div class="result-media-ph"><span class="spin"></span><p>${job.status === 'failed' ? '生成失败' : '视频生成中…'}</p></div>`;
+    renderGenProgress(job, data);
   }
   const modeLabel = job.mode === 'first_last_frame' ? '首帧图生视频' : job.mode === 'm2v' ? (job.videoRef || (job.refs || []).some(r => r && !String(r).startsWith('node:'))) ? '多模态参考' : '参考生成' : job.mode;
   $c('cloneResultInfo').innerHTML = [
@@ -1008,6 +1119,11 @@ function refreshCloneTemplateSelect() {
 }
 
 function bindCloneEvents() {
+  $c('btnDurUp').addEventListener('click', () => stepCloneDuration(1));
+  $c('btnDurDown').addEventListener('click', () => stepCloneDuration(-1));
+  const durInput = $c('cloneDurationInput');
+  durInput.addEventListener('change', () => setManualDuration(durInput.value));
+
   const boxVideo = $c('cloneBoxVideo');
   const inpVideo = $c('cloneFileVideo');
   boxVideo.addEventListener('click', (e) => {
@@ -1024,6 +1140,7 @@ function bindCloneEvents() {
     clone.video = null;
     clone.videoDuration = null;
     clone.durationReason = '';
+    clone.durationManual = false;
     resetCloneDepth();
     const box = boxVideo;
     box.classList.remove('filled');
@@ -1103,8 +1220,130 @@ function bindCloneEvents() {
   });
 }
 
+/* ---------- 从历史任务回填生成参数与素材 ---------- */
+function cloneShowVideoAsset(asset) {
+  const box = $c('cloneBoxVideo');
+  box.classList.add('filled');
+  box.querySelector('.upload-placeholder')?.classList.add('hidden');
+  box.querySelector('.upload-preview')?.classList.remove('hidden');
+  $c('clonePreviewVideo').src = asset.localUrl;
+  $c('cloneMetaVideo').textContent = asset.fileName;
+  $c('btnCloneDepth').disabled = false;
+  const probe = document.createElement('video');
+  probe.preload = 'metadata';
+  probe.onloadedmetadata = () => {
+    clone.videoDuration = probe.duration;
+    if (clone.duration == null) {
+      clone.durationReason = '';
+      renderCloneDuration();
+    }
+  };
+  probe.src = asset.localUrl;
+}
+
+async function restoreCloneAssets(j) {
+  try {
+    const r = await post('/api/jobs/assets', { id: j.id });
+    if (!r.ok) throw new Error(r.error || '获取素材失败');
+    if (r.projectId) state.projectId = r.projectId;
+    clone.video = r.video || null;
+    clone.videoDuration = null;
+    clone.durationReason = '';
+    clone.durationManual = false;
+    clone.images = r.images || [];
+    clone.analysis = null;
+    clone.visionInfo = null;
+    clone.visionError = null;
+    resetCloneDepth();
+    const boxVideo = $c('cloneBoxVideo');
+    boxVideo.classList.remove('filled');
+    boxVideo.querySelector('.upload-placeholder')?.classList.remove('hidden');
+    boxVideo.querySelector('.upload-preview')?.classList.add('hidden');
+    $c('clonePreviewVideo').removeAttribute('src');
+    $c('cloneMetaVideo').textContent = '';
+    if (r.video) cloneShowVideoAsset(r.video);
+    updateCloneCapacity();
+    renderCloneImages();
+    scheduleCloneQuote(200);
+  } catch (e) {
+    toast('素材回填失败：' + e.message, 'error');
+  }
+}
+
+function restoreCloneJob(j) {
+  if (!j || j.feature === 'depth') return;
+  const sel = $c('cloneSelModel');
+  const opts = [...sel.options];
+  const wantMode = j.mode === 'first_last_frame' ? 'first_last_frame' : 'm2v';
+  const opt = opts.find(o => o.value === j.model && o.dataset.mode === wantMode)
+    || opts.find(o => o.value === j.model);
+  if (opt) {
+    sel.selectedIndex = opts.indexOf(opt);
+    renderModelTrigger();
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const ratio = $c('cloneSelRatio');
+  if (j.ratio && [...ratio.options].some(o => o.value === j.ratio)) ratio.value = j.ratio;
+  $c('cloneBrief').value = j.brief || '';
+  $c('clonePrompt').value = j.prompt || '';
+  clone.durationManual = false;
+  clone.duration = j.duration ? Number(j.duration) : null;
+  clone.durationReason = j.durationReason || '按历史任务恢复';
+  clone.videoDuration = j.analysisSummary?.videoDuration || Number(j.duration) || null;
+  renderCloneDuration();
+  updateClonePromptLimit();
+  updateCloneCapacity();
+  scheduleCloneQuote(200);
+  restoreCloneAssets(j);
+}
+
+/* ---------- 新建任务（清空上一单，保留模型与豆包配置） ---------- */
+function newCloneTask() {
+  clone.video = null;
+  clone.videoDuration = null;
+  clone.images = [];
+  clone.analysis = null;
+  clone.visionInfo = null;
+  clone.visionError = null;
+  clone.duration = null;
+  clone.durationReason = '';
+  clone.durationManual = false;
+  if (clone.briefTimer) { clearTimeout(clone.briefTimer); clone.briefTimer = null; }
+  resetCloneDepth();
+
+  const boxVideo = $c('cloneBoxVideo');
+  boxVideo.classList.remove('filled');
+  boxVideo.querySelector('.upload-placeholder')?.classList.remove('hidden');
+  boxVideo.querySelector('.upload-preview')?.classList.add('hidden');
+  $c('clonePreviewVideo').removeAttribute('src');
+  $c('cloneMetaVideo').textContent = '';
+  $c('btnCloneDepth').disabled = true;
+  $c('cloneDepthStatus').textContent = '可选 · 提取动作深度参考';
+  $c('cloneUploadStatus').textContent = '';
+  $c('cloneBrief').value = '';
+  $c('clonePrompt').value = '';
+  if ($c('clonePromptTemplate')) $c('clonePromptTemplate').textContent = '';
+  if ($c('cloneAnalysisPanel')) $c('cloneAnalysisPanel').classList.add('hidden');
+  $c('cloneResultCard').classList.add('hidden');
+  $c('cloneResultEmpty').classList.remove('hidden');
+  $c('cloneResultMedia').innerHTML = '';
+  $c('cloneResultInfo').innerHTML = '';
+  if (typeof state !== 'undefined') state.activeJobId = null;
+
+  renderCloneDuration();
+  renderCloneImages();
+  updateCloneCapacity();
+  updateClonePromptLimit();
+  if (typeof renderRail === 'function') renderRail();
+  scheduleCloneQuote(200);
+  toast('已新建任务', 'success');
+}
+
 window.submitClone = submitClone;
 window.showCloneResult = showCloneResult;
+window.restoreCloneJob = restoreCloneJob;
+window.newCloneTask = newCloneTask;
+window.clearGenProgress = clearGenProgress;
 window.refreshCloneUI = function () {
   renderCloneModels();
 };

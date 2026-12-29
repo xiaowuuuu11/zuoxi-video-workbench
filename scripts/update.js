@@ -91,21 +91,51 @@ async function prepare() {
     } catch {}
   }
 
+  // 多线路下载：GitHub 官方直连 / 代理 / 备用加速线路，低速或失败自动切换，避免一直卡住
+  const candidates = [];
+  if (/^https:\/\/github\.com\//i.test(downloadUrl)) {
+    candidates.push({ url: downloadUrl, label: 'GitHub 官方', noProxy: true });
+    candidates.push({ url: downloadUrl, label: 'GitHub 官方（代理）' });
+    candidates.push({ url: 'https://ghproxy.net/' + downloadUrl, label: '备用线路 1' });
+    candidates.push({ url: 'https://cdn.gh-proxy.com/' + downloadUrl, label: '备用线路 2' });
+  } else {
+    candidates.push({ url: downloadUrl, label: 'GitHub 官方' });
+  }
+
   const dlStart = Date.now();
-  let lastProgressAt = 0;
-  const dl = await core.httpRequest(downloadUrl, {
-    timeoutMs: 600000,
-    onProgress: (received, total) => {
-      const now = Date.now();
-      if (now - lastProgressAt < 180) return;
-      lastProgressAt = now;
-      const tot = Number(total) || totalHint || 0;
-      const percent = tot ? Math.min(99, Math.floor(received / tot * 100)) : 0;
-      const speed = Math.round(received / Math.max(0.2, (now - dlStart) / 1000));
-      core.writeProgress({ stage: 'downloading', version, received, total: tot, percent, speed, message: '正在下载安装包', startedAt });
+  let dl = null, lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    let lastProgressAt = 0;
+    core.writeProgress({
+      stage: 'downloading', version, received: 0, total: totalHint, percent: 0, speed: 0,
+      message: i ? `主线路较慢，正在切换${cand.label}` : '正在下载安装包', startedAt
+    });
+    try {
+      const r = await core.httpRequest(cand.url, {
+        timeoutMs: 60000,
+        minSpeedBps: 30000,
+        minSpeedAfterMs: 25000,
+        noProxy: !!cand.noProxy,
+        onProgress: (received, total) => {
+          const now = Date.now();
+          if (now - lastProgressAt < 180) return;
+          lastProgressAt = now;
+          const tot = Number(total) || totalHint || 0;
+          const percent = tot ? Math.min(99, Math.floor(received / tot * 100)) : 0;
+          const speed = Math.round(received / Math.max(0.2, (now - dlStart) / 1000));
+          core.writeProgress({ stage: 'downloading', version, received, total: tot, percent, speed, message: '正在下载安装包', startedAt });
+        }
+      });
+      if (r.status !== 200) throw new Error(`${cand.label}返回 HTTP ${r.status}`);
+      dl = r;
+      break;
+    } catch (e) {
+      lastErr = e;
+      console.error(`[update] ${cand.label}下载失败：`, e.message || String(e));
     }
-  });
-  if (dl.status !== 200) throw new Error(`下载更新包失败（HTTP ${dl.status}）`);
+  }
+  if (!dl) throw new Error(`下载更新包失败：${lastErr?.message || '网络异常'}；也可直接打开发布页手动下载 ${downloadUrl}`);
   core.writeProgress({ stage: 'verifying', version, received: dl.body.length, total: totalHint || dl.body.length, percent: 100, speed: 0, message: '正在校验文件完整性', startedAt });
   fs.writeFileSync(zipPath, dl.body);
   const actualHash = sha256File(zipPath);

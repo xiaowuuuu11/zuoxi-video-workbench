@@ -42,10 +42,6 @@
         <span class="theme-label" id="themeLabel">浅色模式</span>
         <span class="toggle-track" id="toggleTrack"><span class="toggle-thumb"></span></span>
       </button>
-      <button class="pill-btn" id="btnNewCanvas" type="button" title="新建并绑定即梦画布">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        <span>新建画布</span>
-      </button>
     </div>
   </header>
 
@@ -177,7 +173,6 @@
               <section class="card">
                 <div class="card-head">
                   <h2>生成参数</h2>
-                  <span class="hint">时长自动</span>
                 </div>
                 <div class="form-grid">
                   <div class="field full" id="cloneModelField">
@@ -212,10 +207,20 @@
                   </label>
                   <div class="field">
                     <span class="field-label">时长</span>
-                    <div class="auto-duration" id="cloneAutoDuration">随原片</div>
+                    <div class="duration-stepper" id="cloneDurationStepper">
+                      <input type="number" id="cloneDurationInput" min="5" max="10" step="1" value="8" aria-label="时长（秒）" />
+                      <span class="dur-unit">秒</span>
+                      <div class="dur-arrows">
+                        <button type="button" class="dur-arrow" id="btnDurUp" title="增加时长" aria-label="增加时长">
+                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>
+                        </button>
+                        <button type="button" class="dur-arrow" id="btnDurDown" title="减少时长" aria-label="减少时长">
+                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div class="param-note" id="cloneParamNote"></div>
               </section>
 
               <section class="card vision-card" id="visionCard">
@@ -339,6 +344,7 @@
           <aside class="recent-rail" id="recentRail">
             <div class="rail-title">最近任务</div>
             <div class="rail-list" id="railList"><div class="rail-empty">暂无</div></div>
+            <button class="rail-new" id="btnRailNew" type="button" title="清空当前表单，开始新任务">＋ 新建任务</button>
             <button class="rail-all" id="btnRailAll" type="button">全部任务</button>
           </aside>
         </div>
@@ -430,9 +436,6 @@
           <div class="card">
             <div class="card-head"><h2>画布</h2></div>
             <div id="canvasDetail" class="kv-list"></div>
-            <div class="card-actions">
-              <button class="btn btn-soft btn-sm" id="btnNewCanvas2">新建并绑定画布</button>
-            </div>
           </div>
         </div>
       </section>

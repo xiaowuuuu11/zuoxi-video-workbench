@@ -58,6 +58,18 @@ function durationRangeOf(d) {
   return { min: d.min ?? 4, max: d.max ?? 30, step: d.step ?? 1, values: null };
 }
 
+// 按模型规格把手动时长校正到允许值
+function clampDuration(d, raw) {
+  const r = durationRangeOf(d);
+  const n = Number(raw);
+  const clamped = Math.min(r.max, Math.max(r.min, Number.isFinite(n) ? n : r.min));
+  let v = r.min + Math.round((clamped - r.min) / (r.step || 1)) * (r.step || 1);
+  if (r.values && r.values.length) {
+    v = r.values.reduce((best, cur) => Math.abs(cur - clamped) < Math.abs(best - clamped) ? cur : best, r.values[0]);
+  }
+  return Math.min(r.max, Math.max(r.min, v));
+}
+
 function autoDuration(modelSpec, referenceSeconds, fallback = 10, mode = 'm2v') {
   const d = durationRangeOf(durationSpecOf(modelSpec, mode));
   const min = d.min;
@@ -328,4 +340,4 @@ function compactPrompt(prompt, maxLen) {
   return { prompt: head.slice(0, maxLen - tail.length) + '\n…\n' + tail, compacted: true };
 }
 
-module.exports = { analyzeAssets, autoDuration, imageRefLimit, buildClonePrompt, compactPrompt, loadTemplate };
+module.exports = { analyzeAssets, autoDuration, clampDuration, imageRefLimit, buildClonePrompt, compactPrompt, loadTemplate };

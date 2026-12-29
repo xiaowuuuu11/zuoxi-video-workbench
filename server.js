@@ -685,10 +685,11 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/account' && req.method === 'GET') {
       const [acct, st] = await Promise.all([
-        runCli(['auth', 'account', '--format', 'json']),
-        runCli(['auth', 'status', '--format', 'json'])
+        runCli(['auth', 'account', '--format', 'json'], 15000),
+        runCli(['auth', 'status', '--format', 'json'], 15000)
       ]);
-      return send(res, 200, { ok: true, account: acct.json?.data || null, status: st.json?.data || null, error: acct.json?.ok === false ? cleanErr(acct) : null });
+      const err = acct.json?.ok === false ? cleanErr(acct) : (acct.error || st.error || null);
+      return send(res, 200, { ok: true, account: acct.json?.data || null, status: st.json?.data || null, error: err });
     }
 
     // 重新授权 / 切换即梦账号：发起 OAuth 设备授权（返回授权链接，后台 auth wait 等待扫码确认）
@@ -787,7 +788,9 @@ const server = http.createServer(async (req, res) => {
       else refs = [];
 
       let duration = body.duration ? Number(body.duration) : null;
-      if (body.autoDuration) {
+      if (body.durationManual && duration && ms?.duration) {
+        duration = cloneEngine.clampDuration(ms.duration, duration);
+      } else if (body.autoDuration) {
         duration = cloneEngine.autoDuration(spec, body.videoDuration, duration, mode).duration;
       }
       if (!duration && ms.duration) duration = ms.duration.min ?? null;
@@ -1289,7 +1292,10 @@ const server = http.createServer(async (req, res) => {
       let duration = body.duration ? Number(body.duration) : null;
       let durationReason = null;
       if (mode === 'm2v' || mode === 'first_last_frame') {
-        if (body.autoDuration || body.videoDuration) {
+        if (body.durationManual && duration) {
+          if (ms?.duration) duration = cloneEngine.clampDuration(ms.duration, duration);
+          durationReason = `手动设置 ${duration} 秒`;
+        } else if (body.autoDuration || body.videoDuration) {
           const auto = cloneEngine.autoDuration(spec, body.videoDuration, duration, mode);
           duration = auto.duration;
           durationReason = auto.reason;
@@ -1366,6 +1372,7 @@ const server = http.createServer(async (req, res) => {
         prompt,
         brief: body.brief || null,
         analysisSummary: body.analysisSummary || null,
+        assets: body.assets || null,
         refs,
         imageLimit: imageLimit || null,
         truncatedImages,
@@ -1383,6 +1390,69 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/jobs' && req.method === 'GET') {
       return send(res, 200, { ok: true, jobs: getJobs() });
+    }
+
+    // 从历史任务的画布节点恢复当时使用的参考视频与参考图片（本地缓存优先，缺失则从即梦云端下载）
+    if (p === '/api/jobs/assets' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const job = getJobs().find(j => j.id === body.id || j.submitId === body.id);
+      if (!job) return send(res, 404, { ok: false, error: '未找到任务' });
+      const refs = (job.refs || []).map(x => String(x).replace(/^node:/, '')).filter(Boolean);
+      const projectId = job.projectId || null;
+      if (!refs.length || !projectId) return send(res, 200, { ok: true, video: null, images: [], projectId });
+      const showNodes = async (ids) => {
+        if (!ids.length) return [];
+        const a = ['node', 'show', '--project-id', projectId, '--format', 'json', '--non-interactive'];
+        for (const id of ids) a.push('--node-id', id);
+        const rr = await runCli(a, 20000);
+        return (rr.json?.data?.nodes || []).filter(x => x.result === 'FOUND' && x.node).map(x => x.node);
+      };
+      let nodes = await showNodes(refs);
+      // 部分模式（如首帧图生视频）提交时只用图片节点，但当时也上传了参考视频：
+      // 从画布节点中按同批上传的时间戳补齐视频/图片，保证完整还原当时上传的素材
+      const hasVideo = nodes.some(n => n.type === 'video' || n.resources?.[0]?.type === 'video');
+      const hasImage = nodes.some(n => n.type === 'image' || n.resources?.[0]?.type === 'image');
+      if (!hasVideo || !hasImage) {
+        const ls = await runCli(['node', 'ls', '--project-id', projectId, '--format', 'json', '--non-interactive'], 20000);
+        const uploaded = (ls.json?.data?.items || [])
+          .filter(x => /^\d{13}_[a-f0-9]{8}\.[a-z0-9]+$/i.test(x.title || ''))
+          .map(x => ({ nodeId: x.nodeId, ts: Number(String(x.title).slice(0, 13)) }));
+        const refTs = nodes.map(n => Number(String(n.title || '').slice(0, 13))).filter(Boolean);
+        const anchor = refTs.length ? Math.min(...refTs) : (job.createdAt ? Date.parse(job.createdAt) : 0);
+        if (anchor) {
+          const extra = uploaded.filter(x => Math.abs(x.ts - anchor) <= 30000 && !refs.includes(x.nodeId)).map(x => x.nodeId);
+          if (extra.length) nodes = nodes.concat(await showNodes(extra));
+        }
+      }
+      const assetNames = {};
+      for (const a of (job.assets?.images || [])) if (a.nodeId) assetNames[a.nodeId] = a.fileName;
+      if (job.assets?.video?.nodeId) assetNames[job.assets.video.nodeId] = job.assets.video.fileName;
+      let video = null;
+      const images = [];
+      for (const n of nodes) {
+        const res0 = (n.resources || [])[0] || {};
+        const resourceId = n.currentResourceId || res0.resourceId || null;
+        const title = n.title || res0.name || '';
+        const type = n.type === 'video' || res0.type === 'video' || /\.(mp4|mov|webm)$/i.test(title) ? 'video' : 'image';
+        const ext = path.extname(title) || (type === 'video' ? '.mp4' : '.jpg');
+        const safeName = title && /^[A-Za-z0-9_.-]+$/.test(title) ? title : `${n.nodeId}${ext}`;
+        let localPath = path.join(UPLOADS, safeName);
+        if (!fs.existsSync(localPath) && resourceId) {
+          const dl = await runCli(['resource', 'download', resourceId, '--project-id', projectId, '-o', localPath, '--format', 'json', '--non-interactive'], 60000);
+          if (dl.json?.ok !== true || !fs.existsSync(localPath)) continue;
+        }
+        if (!fs.existsSync(localPath)) continue;
+        const asset = {
+          localUrl: '/uploads/' + safeName,
+          fileName: assetNames[n.nodeId] || safeName,
+          mediaType: type,
+          nodeId: n.nodeId,
+          resourceId
+        };
+        if (type === 'video') video = asset;
+        else images.push(asset);
+      }
+      return send(res, 200, { ok: true, video, images, projectId });
     }
 
     if (p === '/api/jobs/delete' && req.method === 'POST') {

@@ -57,7 +57,8 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function getProxyFor(targetUrl) {
+function getProxyFor(targetUrl, options = {}) {
+  if (options.noProxy) return '';
   const isHttps = String(targetUrl).startsWith('https:');
   const env = process.env;
   const value = isHttps
@@ -74,16 +75,31 @@ function httpRequest(url, options = {}) {
   const headers = Object.assign({ 'User-Agent': 'zuoxi-video-workbench-updater', Accept: '*/*' }, options.headers || {});
   if (body && !headers['Content-Length']) headers['Content-Length'] = String(body.length);
   const target = new URL(url);
+  const startedAt = Date.now();
+  const state = options._state || (options._state = { socket: null });
+  const minSpeedBps = Number(options.minSpeedBps) || 0;
+  const minSpeedAfterMs = Number(options.minSpeedAfterMs) || 25000;
+  const reportProgress = (received, total, abort) => {
+    if (minSpeedBps && Date.now() - startedAt >= minSpeedAfterMs) {
+      const speed = received / Math.max(0.1, (Date.now() - startedAt) / 1000);
+      if (speed < minSpeedBps) {
+        abort(new Error(`下载速度过慢（${Math.round(speed / 1024)} KB/s），自动切换线路`));
+        return false;
+      }
+    }
+    if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+    return true;
+  };
 
   return new Promise((resolve, reject) => {
-    const proxy = getProxyFor(url);
+    const proxy = getProxyFor(url, options);
     let req;
     const onResponse = (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (maxRedirects <= 0) return reject(new Error('重定向次数过多'));
         const next = new URL(res.headers.location, url).toString();
-        return httpRequest(next, Object.assign({}, options, { maxRedirects: maxRedirects - 1 })).then(resolve, reject);
+        return httpRequest(next, Object.assign({}, options, { maxRedirects: maxRedirects - 1, _state: state })).then(resolve, reject);
       }
       const chunks = [];
       const total = Number(res.headers['content-length']) || 0;
@@ -91,7 +107,7 @@ function httpRequest(url, options = {}) {
       res.on('data', c => {
         chunks.push(c);
         received += c.length;
-        if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+        if (!reportProgress(received, total, e => req.destroy(e))) return;
       });
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
       res.on('error', reject);
@@ -109,6 +125,8 @@ function httpRequest(url, options = {}) {
       connect.on('connect', (res, socket) => {
         if (res.statusCode !== 200) { socket.destroy(); return reject(new Error('代理 CONNECT 失败: ' + res.statusCode)); }
         const secure = tls.connect({ socket, servername: target.hostname });
+        state.socket = secure;
+        if (options.timeoutMs) secure.setTimeout(options.timeoutMs, () => secure.destroy(new Error('代理下载超时')));
         const raw = [
           `${method} ${target.pathname}${target.search} HTTP/1.1`,
           `Host: ${target.host}`,
@@ -136,15 +154,15 @@ function httpRequest(url, options = {}) {
           if (status >= 300 && status < 400 && respHeaders.location) {
             secure.destroy();
             if (maxRedirects <= 0) return reject(new Error('重定向次数过多'));
-            return httpRequest(new URL(respHeaders.location, url).toString(), Object.assign({}, options, { maxRedirects: maxRedirects - 1 })).then(resolve, reject);
+            return httpRequest(new URL(respHeaders.location, url).toString(), Object.assign({}, options, { maxRedirects: maxRedirects - 1, _state: state })).then(resolve, reject);
           }
           const total = Number(respHeaders['content-length']) || 0;
           let received = body.length;
-          if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+          if (!reportProgress(received, total, e => secure.destroy(e))) return;
           secure.on('data', d => {
             body = Buffer.concat([body, d]);
             received += d.length;
-            if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+            if (!reportProgress(received, total, e => secure.destroy(e))) return;
           });
           secure.on('end', () => resolve({ status, headers: respHeaders, body }));
         };
@@ -160,6 +178,7 @@ function httpRequest(url, options = {}) {
 
     const transport = target.protocol === 'https:' ? https : http;
     req = transport.request(target, { method, headers, timeout: options.timeoutMs || 0 }, onResponse);
+    state.socket = req;
     req.on('timeout', () => req.destroy(new Error('请求超时')));
     req.on('error', reject);
     if (body) req.write(body);

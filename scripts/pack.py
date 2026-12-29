@@ -30,6 +30,7 @@ FILES = [
     'analyze_assets.py',
     'extract_frames.py',
     'scripts/runtime.js',
+    'scripts/start-windows.ps1',
     'scripts/update-core.js',
     'scripts/update.js',
     'scripts/extract.py',

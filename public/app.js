@@ -22,11 +22,18 @@ const state = {
 
 /* ---------- 基础工具 ---------- */
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
-  let data;
-  try { data = await r.json(); } catch { data = { ok: false, error: '服务响应异常' }; }
-  if (!r.ok || data.ok === false) throw new Error(data.error || '请求失败');
-  return data;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs) || 25000);
+  try {
+    const r = await fetch(path, Object.assign({}, opts, { signal: ctrl.signal }));
+    let data;
+    try { data = await r.json(); } catch { data = { ok: false, error: '服务响应异常' }; }
+    if (!r.ok || data.ok === false) throw new Error(data.error || '请求失败');
+    return data;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('请求超时（25 秒）');
+    throw e;
+  } finally { clearTimeout(timer); }
 }
 function post(path, body, opts = {}) {
   return api(path, Object.assign({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }, opts));
@@ -142,25 +149,55 @@ async function loadModels(silent) {
   }
 }
 
-async function loadAccount() {
+let accountRetryTimer = null;
+function renderAccountDetail(r) {
+  const a = (r && r.account) || state.account || {};
+  const st = (r && r.status) || {};
+  const logged = st.loggedIn ?? (state.account ? true : !!a.displayName);
+  const rows = [
+    ['账号昵称', a.displayName || '-', false],
+    ['会员状态', a.isVip ? '会员' : '非会员', false],
+    ['可用积分', a.availableCredits ?? '-', false],
+    ['登录状态', logged ? '已授权' : '未授权', false],
+    ['区域 / 版本', `${st.region || 'cn'} / ${st.version || ''}`, false]
+  ];
+  if (state.accountError) {
+    rows.push(['账号同步', '同步失败：' + esc(state.accountError) + ' <button class="link-btn" id="btnRetryAccount" type="button">重试</button>', true]);
+  }
+  $('accountDetail').innerHTML = rows.map(([k, v, html]) => `<div class="kv-row"><span>${esc(k)}</span><span>${html ? v : esc(v)}</span></div>`).join('');
+  $('btnRetryAccount')?.addEventListener('click', () => loadAccount());
+}
+
+async function loadAccount(opts = {}) {
+  const isRetry = typeof opts === 'object' && !!opts.retry;
   try {
     const r = await api('/api/account');
     const a = r.account || {};
-    state.account = a;
     const logged = r.status?.loggedIn ?? !!a.displayName;
-    $('accountName').textContent = a.displayName || (logged ? '已登录' : '未登录');
-    $('creditsText').textContent = (a.availableCredits ?? '--') + ' 积分';
-    $('authDot').className = 'dot' + (logged ? ' on' : '');
-    $('accountDetail').innerHTML = [
-      ['账号昵称', a.displayName || '-'],
-      ['会员状态', a.isVip ? '会员' : '非会员'],
-      ['可用积分', a.availableCredits ?? '-'],
-      ['登录状态', logged ? '已授权' : '未授权'],
-      ['区域 / 版本', `${r.status?.region || 'cn'} / ${r.status?.version || ''}`]
-    ].map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
+    state.accountError = r.error || '';
+    if (a.displayName || r.status?.loggedIn) {
+      state.account = a;
+      $('accountName').textContent = a.displayName || (logged ? '已登录' : '未登录');
+      $('creditsText').textContent = (a.availableCredits ?? '--') + ' 积分';
+      $('authDot').className = 'dot' + (logged ? ' on' : '');
+    }
+    renderAccountDetail(r);
+    $('accountChip').title = state.accountError ? ('账号同步提示：' + state.accountError) : '即梦账号与剩余积分';
     updateCostUI('clone');
     if (window.refreshCloneUI) window.refreshCloneUI();
-  } catch (e) { $('accountName').textContent = '连接失败'; }
+  } catch (e) {
+    state.accountError = e.message || '账号信息同步失败';
+    if (!state.account?.displayName) {
+      $('accountName').textContent = '同步中…';
+      $('creditsText').textContent = '-- 积分';
+      $('authDot').className = 'dot';
+    }
+    $('accountChip').title = '账号信息同步失败：' + state.accountError + '（点击右上角账号重试）';
+    renderAccountDetail(null);
+    if (!isRetry && !accountRetryTimer) {
+      accountRetryTimer = setTimeout(() => { accountRetryTimer = null; loadAccount({ retry: true }); }, 3000);
+    }
+  }
 }
 
 async function loadCanvas() {
@@ -175,19 +212,6 @@ async function loadCanvas() {
       ['创建时间', c?.createdAt ? new Date(c.createdAt).toLocaleString('zh-CN') : '-']
     ].map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
   } catch (e) { $('canvasId').textContent = '查询失败'; }
-}
-
-async function createCanvas() {
-  try {
-    const r = await post('/api/canvas', { name: '即梦视频工作台' });
-    const newId = r.projectId || r.data?.project?.projectId || r.data?.projectId || null;
-    if (!newId) throw new Error(r.error || '未取得画布 ID');
-    state.projectId = newId;
-    $('canvasId').textContent = state.projectId;
-    toast('已新建并绑定画布', 'success');
-    loadCanvas();
-    if (window.refreshCloneUI) window.refreshCloneUI();
-  } catch (e) { toast('新建画布失败：' + e.message, 'error'); }
 }
 
 /* ---------- 动态积分报价（即梦 node quote 实时预估） ---------- */
@@ -331,7 +355,7 @@ async function pollJob(submitId) {
     const r = await post('/api/jobs/status', { submitId });
     if (r.job) {
       state.currentJob = r.job;
-      if (window.showCloneResult) window.showCloneResult(r.job);
+      if (window.showCloneResult) window.showCloneResult(r.job, r.data);
     }
     if (r.done || r.failed) {
       stopPolling();
@@ -343,10 +367,11 @@ async function pollJob(submitId) {
 }
 function startPolling(sid) {
   stopPolling();
-  state.pollTimer = setInterval(() => pollJob(sid), 4000);
+  state.pollTimer = setInterval(() => pollJob(sid), 3000);
 }
 function stopPolling() {
   if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  if (window.clearGenProgress) window.clearGenProgress();
 }
 
 /* ---------- 任务历史 & 右侧最近任务 ---------- */
@@ -660,6 +685,7 @@ function switchView(view) {
 function bindEvents() {
   document.querySelectorAll('.nav-item').forEach(n => n.addEventListener('click', () => switchView(n.dataset.view)));
   $('mobileMenu').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  $('accountChip').addEventListener('click', () => { switchView('account'); loadAccount(); });
   $('btnCollapseSidebar').addEventListener('click', () => {
     const collapsed = document.body.classList.toggle('sidebar-collapsed');
     try { localStorage.setItem('workbench_sidebar_collapsed', collapsed ? '1' : '0'); } catch {}
@@ -694,13 +720,17 @@ function bindEvents() {
     const j = state.jobs.find(x => x.id === state.activeJobId);
     switchView('clone');
     renderRail();
-    if (j && window.showCloneResult && j.feature !== 'depth') window.showCloneResult(j);
+    if (j && window.showCloneResult && j.feature !== 'depth') {
+      if (window.restoreCloneJob) window.restoreCloneJob(j);
+      window.showCloneResult(j);
+    }
     else toast('深度提取记录请在任务历史中查看');
   });
   $('btnRailAll').addEventListener('click', () => switchView('history'));
-
-  $('btnNewCanvas').addEventListener('click', createCanvas);
-  $('btnNewCanvas2').addEventListener('click', createCanvas);
+  $('btnRailNew').addEventListener('click', () => {
+    if (window.newCloneTask) window.newCloneTask();
+    else toast('请稍候再试', 'error');
+  });
   // 切换即梦账号
   let authSwitchTimer = null;
   const closeAuthSwitchModal = async (cancelRemote) => {

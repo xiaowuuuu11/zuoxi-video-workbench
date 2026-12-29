@@ -699,24 +699,17 @@ function bindEvents() {
     if (cancelRemote) { try { await post('/api/auth/switch/cancel'); } catch {} }
     await loadAccount();
   };
-  $('btnAuthSwitch')?.addEventListener('click', async () => {
-    const ok = await wbConfirm({
-      title: '切换到其他即梦账号？',
-      subtitle: '当前账号：' + (state.account?.displayName || '未登录'),
-      body: '确认后将发起新账号授权：授权期间当前登录会暂时失效，你在浏览器或手机 App 上用新账号确认后，工作台会自动登录新账号并绑定新账号的画布。',
-      okText: '继续切换'
-    });
-    if (!ok) return;
+  async function beginAuthFlow(isSwitch) {
     $('authSwitchModal').classList.remove('hidden');
-    $('authSwitchStatus').textContent = '正在发起新账号授权，请稍候…';
+    $('authSwitchStatus').textContent = isSwitch ? '正在发起新账号授权，请稍候…' : '正在发起授权，请稍候…';
     $('authSwitchCodeWrap').classList.add('hidden');
     $('authSwitchOpenLink').setAttribute('href', '#');
     try {
-      const r = await post('/api/auth/switch/start');
+      const r = await post(isSwitch ? '/api/auth/switch/start' : '/api/auth/login');
       if (r.directSuccess) {
         closeAuthSwitchModal(false);
         await loadAccount(); await loadCanvas();
-        return toast('已切换并登录成功', 'success');
+        return toast(isSwitch ? '已切换并登录成功' : '授权成功', 'success');
       }
       if (!r.ok || !r.verificationUrl) throw new Error(r.error || '未获取到授权链接');
       $('authSwitchOpenLink').setAttribute('href', r.verificationUrl);
@@ -724,7 +717,7 @@ function bindEvents() {
         $('authSwitchCodeWrap').classList.remove('hidden');
         $('authSwitchCode').textContent = r.userCode;
       }
-      $('authSwitchStatus').textContent = '等待你在浏览器/手机上确认授权（请确认授权的是新账号）…';
+      $('authSwitchStatus').textContent = isSwitch ? '等待你在浏览器/手机上确认授权（请确认授权的是新账号）…' : '等待你在浏览器/手机上确认授权…';
       if (authSwitchTimer) clearInterval(authSwitchTimer);
       authSwitchTimer = setInterval(async () => {
         try {
@@ -735,27 +728,33 @@ function bindEvents() {
             $('authSwitchModal').classList.add('hidden');
             await loadAccount();
             await loadCanvas();
-            toast('已切换到账号：' + (st.account?.displayName || '新账号'), 'success');
+            toast((isSwitch ? '已切换到账号：' : '授权成功：') + (st.account?.displayName || '已登录账号'), 'success');
           } else if (st.state === 'error') {
             clearInterval(authSwitchTimer); authSwitchTimer = null;
             $('authSwitchStatus').textContent = '授权未完成：' + (st.error || '已取消或超时');
-            toast('切换未完成：' + (st.error || ''), 'error');
+            toast((isSwitch ? '切换未完成：' : '授权未完成：') + (st.error || ''), 'error');
           }
         } catch {}
       }, 2000);
     } catch (e) {
       $('authSwitchStatus').textContent = '发起失败：' + (e.message || e);
-      toast('发起切换失败：' + (e.message || e), 'error');
+      toast((isSwitch ? '发起切换失败：' : '发起授权失败：') + (e.message || e), 'error');
     }
+  }
+  $('btnAuthSwitch')?.addEventListener('click', async () => {
+    const ok = await wbConfirm({
+      title: '切换到其他即梦账号？',
+      subtitle: '当前账号：' + (state.account?.displayName || '未登录'),
+      body: '确认后将发起新账号授权：授权期间当前登录会暂时失效，你在浏览器或手机 App 上用新账号确认后，工作台会自动登录新账号并绑定新账号的画布。',
+      okText: '继续切换'
+    });
+    if (!ok) return;
+    beginAuthFlow(true);
   });
   $('btnAuthSwitchClose')?.addEventListener('click', () => closeAuthSwitchModal(false));
   $('btnAuthSwitchCancel')?.addEventListener('click', () => closeAuthSwitchModal(true));
   $('authSwitchModal')?.addEventListener('mousedown', (e) => { if (e.target === $('authSwitchModal')) closeAuthSwitchModal(true); });
-  $('btnAuthLogin').addEventListener('click', async () => {
-    toast('正在发起授权，请查看浏览器…');
-    try { const r = await post('/api/auth/login'); await loadAccount(); toast(r.ok ? '授权成功' : (r.error || '授权未完成'), r.ok ? 'success' : 'error'); }
-    catch (e) { toast('授权失败：' + e.message, 'error'); }
-  });
+  $('btnAuthLogin').addEventListener('click', () => beginAuthFlow(false));
 
   $('btnCloseApproval').addEventListener('click', cancelApproval);
   $('btnCancelApproval').addEventListener('click', cancelApproval);

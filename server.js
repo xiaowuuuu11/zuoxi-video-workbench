@@ -599,13 +599,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, account: acct.json?.data || null, status: st.json?.data || null, error: acct.json?.ok === false ? cleanErr(acct) : null });
     }
 
-    if (p === '/api/auth/login' && req.method === 'POST') {
-      const r = await runCli(['auth', 'login', '--format', 'json']);
-      return send(res, 200, { ok: !!r.json?.data?.state?.loggedIn, data: r.json?.data || null, error: cleanErr(r) });
-    }
-
-    // 切换即梦账号：发起 OAuth 设备授权（返回授权链接，后台 auth wait 等待扫码确认）
-    if (p === '/api/auth/switch/start' && req.method === 'POST') {
+    // 重新授权 / 切换即梦账号：发起 OAuth 设备授权（返回授权链接，后台 auth wait 等待扫码确认）
+    // 注意：CLI 的 auth login 只返回设备授权 challenge，不会阻塞等待；必须另起 auth wait 收尾，否则用户确认后登录态不会保存
+    if ((p === '/api/auth/login' || p === '/api/auth/switch/start') && req.method === 'POST') {
       if (authSwitchTask && authSwitchTask.state === 'waiting' && authSwitchTask.child) {
         try { authSwitchTask.child.kill(); } catch {}
       }

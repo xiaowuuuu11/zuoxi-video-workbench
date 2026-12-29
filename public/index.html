@@ -116,24 +116,21 @@
           <div class="param-col">
             <div class="param-head">
               <div class="param-head-title">爆款视频复刻</div>
-              <div class="param-head-sub">参考视频提取深度 → 替换人物穿搭 → 写提示词 → 生成</div>
             </div>
             <div class="param-scroll">
-              <div class="hint-bar">
-                ① 传参考视频 → ② 提取深度/白膜（免费）→ ③ 传人物与穿搭图 → ④ 写要求生成提示词 → ⑤ 看积分提交
-              </div>
-
               <section class="card">
                 <div class="card-head">
-                  <h2>上传参考素材</h2>
+                  <h2>上传素材</h2>
                   <span class="hint" id="cloneAssetHint">参考视频 ×1 + 参考图片</span>
                 </div>
                 <div class="upload-grid">
-                  <div>
+                  <div class="upload-slot upload-slot-video">
+                    <div class="upload-slot-head"><span class="slot-ico">▶</span><b>参考视频</b><span class="slot-hint">×1</span></div>
                     <div class="upload-box" id="cloneBoxVideo">
                       <input type="file" id="cloneFileVideo" accept="video/*" hidden />
                       <div class="upload-placeholder">
                         <span class="up-plus">+</span>
+                        <span class="up-type">上传视频</span>
                       </div>
                       <div class="upload-preview hidden">
                         <video id="clonePreviewVideo" muted playsinline controls></video>
@@ -141,13 +138,14 @@
                         <div class="upload-meta" id="cloneMetaVideo"></div>
                       </div>
                     </div>
-                    <div class="upload-caption">参考视频 · 点击或拖拽上传</div>
                   </div>
-                  <div>
+                  <div class="upload-slot upload-slot-images">
+                    <div class="upload-slot-head"><span class="slot-ico">▣</span><b>参考图片</b><span class="slot-hint">可多选</span></div>
                     <div class="upload-box clone-multi-box" id="cloneBoxImages">
                       <input type="file" id="cloneFileImages" accept="image/*" multiple hidden />
                       <div class="upload-placeholder">
                         <span class="up-plus">+</span>
+                        <span class="up-type">上传图片</span>
                       </div>
                       <div class="clone-images-filled hidden" id="cloneImagesFilled">
                         <div class="clone-images-head">
@@ -159,17 +157,16 @@
                         </button>
                       </div>
                     </div>
-                    <div class="upload-caption">参考图片（上身图，或平铺图+大头照）</div>
                   </div>
                 </div>
                 <div class="upload-status" id="cloneUploadStatus"></div>
 
                 <div class="clone-depth-bar" id="cloneDepthBar">
                   <div class="clone-depth-head">
-                    <button class="btn btn-soft btn-sm" id="btnCloneDepth" disabled>提取深度/白膜视频（免费）</button>
-                    <label class="check-inline"><input type="checkbox" id="chkCloneUseDepth" checked /> <span id="cloneDepthUseLabel">深度视频作为动作参考</span></label>
+                    <button class="btn btn-soft btn-sm" id="btnCloneDepth" disabled>提取深度视频</button>
+                    <label class="check-inline"><input type="checkbox" id="chkCloneUseDepth" checked /> <span id="cloneDepthUseLabel">用深度参考</span></label>
                   </div>
-                  <div class="clone-depth-status" id="cloneDepthStatus">上传参考视频后可提取灰度深度/白膜视频，弱化原片人物与服装干扰</div>
+                  <div class="clone-depth-status" id="cloneDepthStatus">可选 · 提取动作深度参考</div>
                   <div class="clone-depth-result hidden" id="cloneDepthPanel">
                     <video id="cloneDepthVideo" muted loop playsinline controls></video>
                     <div class="clone-depth-meta" id="cloneDepthMeta"></div>
@@ -184,7 +181,7 @@
                 </div>
                 <div class="form-grid">
                   <div class="field full" id="cloneModelField">
-                    <span class="field-label">模型 <span class="field-sub">（支持模糊搜索：可灵、kling、seedance…）</span></span>
+                    <span class="field-label">模型</span>
                     <div class="msel" id="cloneModelMsel">
                       <button type="button" class="msel-trigger" id="cloneModelTrigger" aria-haspopup="listbox" aria-expanded="false">
                         <span class="msel-current" id="cloneModelCurrent">加载中…</span>
@@ -193,7 +190,7 @@
                       <div class="msel-panel hidden" id="cloneModelPanel">
                         <div class="msel-search-wrap">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                          <input type="text" id="cloneModelSearch" placeholder="搜索模型名称 / ID，如：可灵、kling4.5、seedance…" autocomplete="off" spellcheck="false" />
+                          <input type="text" id="cloneModelSearch" placeholder="搜索模型" autocomplete="off" spellcheck="false" />
                           <button type="button" class="msel-clear hidden" id="cloneModelClear" title="清空搜索">×</button>
                         </div>
                         <div class="msel-list" id="cloneModelOptions" role="listbox"></div>
@@ -214,8 +211,8 @@
                     </select>
                   </label>
                   <div class="field">
-                    <span class="field-label">自动时长（随原片）</span>
-                    <div class="auto-duration" id="cloneAutoDuration">上传参考视频后自动匹配</div>
+                    <span class="field-label">时长</span>
+                    <div class="auto-duration" id="cloneAutoDuration">随原片</div>
                   </div>
                 </div>
                 <div class="param-note" id="cloneParamNote"></div>
@@ -223,23 +220,20 @@
 
               <section class="card vision-card" id="visionCard">
                 <div class="card-head">
-                  <h2>豆包视觉（看图识别 · 必配）</h2>
+                  <h2>豆包视觉</h2>
                   <span class="hint" id="visionState">检测中…</span>
                 </div>
-                <div class="hint-bar" id="visionNeedKeyBar">提示词必须根据豆包看图的真实结果撰写。未填 API Key 时系统已停用本地像素粗判（避免把白底误判为主色、上身图误判成平铺图），不会拿瞎猜的结果写提示词。</div>
-                <div class="vision-guide" id="visionGuide">
+                <div class="vision-guide collapsed" id="visionGuide">
                   <div class="vision-guide-head">
-                    <b>没有豆包 API Key？照着这 3 步拿</b>
-                    <button class="link-btn" id="btnVisionGuideToggle" type="button">收起</button>
+                    <b>API Key 获取指引</b>
+                    <button class="link-btn" id="btnVisionGuideToggle" type="button">展开</button>
                   </div>
                   <ol class="vision-guide-steps">
-                    <li>打开<a href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">火山方舟 API Key 管理页</a>，登录火山引擎账号（首次使用需注册并实名认证）</li>
-                    <li>在「API Key 管理」点「创建 API Key」，权限选「全部权限」或包含豆包视觉模型，创建后点「查看」复制 <code>ark-...</code> 开头的那串字符（不是网页网址，也不是 Access Key ID/Secret）</li>
-                    <li>粘贴到下方 API Key 输入框 →「保存并使用」→「测试连接」，返回颜色名称即配置成功。Base URL 和模型名保持默认即可，无需另建接入点</li>
+                    <li>打开<a href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">火山方舟 API Key 管理页</a>，创建并复制 <code>ark-...</code> 开头的 Key</li>
+                    <li>粘贴到下方 →「保存并使用」→「测试连接」</li>
                   </ol>
                   <div class="vision-guide-links">
                     <a class="btn btn-soft btn-sm" href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">↗ 打开 API Key 管理页</a>
-                    <a class="btn btn-ghost btn-sm" href="https://docs.volcengine.com/docs/ark/quick-start?lang=zh" target="_blank" rel="noopener">↗ 官方快速入门</a>
                   </div>
                 </div>
                 <div class="form-grid" style="margin-top:8px">
@@ -258,8 +252,8 @@
                     </datalist>
                   </label>
                   <label class="field">
-                    <span class="field-label">API Key（保存后不回显）<button class="field-link" id="btnGetApiKey" type="button">不知道去哪拿？点我指引 ↗</button></span>
-                    <input id="visionKey" type="password" placeholder="粘贴 ark- 开头的方舟 API Key" autocomplete="new-password" />
+                    <span class="field-label">API Key</span>
+                    <input id="visionKey" type="password" placeholder="API Key" autocomplete="new-password" />
                   </label>
                 </div>
                 <div class="vision-actions">
@@ -274,10 +268,10 @@
                   <h2>要求概述</h2>
                   <span class="hint">可选</span>
                 </div>
-                <textarea id="cloneBrief" rows="3" placeholder="输入你的复刻要求（留空则按参考素材自动撰写）…"></textarea>
+                <textarea id="cloneBrief" rows="2" placeholder="复刻要求（可选）"></textarea>
                 <div class="vision-actions">
-                  <button class="btn btn-primary btn-sm" id="btnCloneAnalyze">分析素材并生成提示词</button>
-                  <span class="vision-status" id="cloneCapacity">图片容量自动计算</span>
+                  <button class="btn btn-primary btn-sm" id="btnCloneAnalyze">生成提示词</button>
+                  <span class="vision-status" id="cloneCapacity"></span>
                 </div>
                 <div class="prompt-warn hidden" id="analyzeWarn"></div>
                 <div class="analysis-panel hidden" id="cloneAnalysisPanel"></div>
@@ -294,11 +288,9 @@
                   <span class="cost-badge" id="cloneCostBadge"></span>
                 </div>
               </div>
-              <div class="cost-sub" id="cloneCostSub">上传素材并选择参数后自动报价</div>
               <button class="gen-btn" id="btnCloneSubmit" type="button">
-                <span class="gen-ico">✦</span><span id="cloneSubmitLabel">开始复刻</span>
+                <span class="gen-ico">✦</span><span id="cloneSubmitLabel">开始生成</span>
               </button>
-              <div class="submit-desc" id="cloneSubmitDesc">提交前先获取报价，需确认积分时由你决定</div>
             </div>
           </div>
 
@@ -306,7 +298,6 @@
           <div class="result-col">
             <div class="result-toolbar">
               <span class="rt-title">提示词与生成结果</span>
-              <span class="rt-sub">提示词可直接编辑 · 改到满意再提交</span>
             </div>
 
             <div class="card prompt-card">
@@ -318,15 +309,15 @@
                   <button class="btn btn-soft btn-sm" id="btnCloneRegen">按要求重写</button>
                 </div>
               </div>
-              <textarea id="clonePrompt" rows="12" placeholder="先填写左侧「要求概述」，点击「分析素材并生成提示词」自动生成提示词；生成后仍可手动编辑…"></textarea>
+              <textarea id="clonePrompt" rows="12" placeholder="提示词"></textarea>
               <div class="hint prompt-hint" id="clonePromptTemplate"></div>
               <div class="prompt-warn hidden" id="clonePromptWarn"></div>
             </div>
 
             <div class="card result-card" id="cloneResultEmpty">
-              <div class="card-head"><h2>生成结果</h2><span class="hint">尚未提交复刻任务</span></div>
+              <div class="card-head"><h2>生成结果</h2></div>
               <div class="result-empty-frame">
-                <div class="empty-box">视频生成后将在这里展示</div>
+                <div class="empty-box">等待生成</div>
               </div>
             </div>
 
@@ -356,10 +347,7 @@
       <!-- 任务历史 -->
       <section class="view hidden" id="view-history">
         <div class="page-head">
-          <div>
-            <h1>任务历史</h1>
-            <p>本机保存的生成记录，可查看成片、查状态或下载</p>
-          </div>
+          <h1>任务历史</h1>
           <button class="btn btn-soft" id="btnRefreshJobs">刷新</button>
         </div>
         <div class="card">
@@ -370,10 +358,7 @@
       <!-- 提示词模板 -->
       <section class="view hidden" id="view-template">
         <div class="page-head">
-          <div>
-            <h1>提示词模板</h1>
-            <p>标「默认」的模板会在爆款复刻页自动使用。</p>
-          </div>
+          <h1>提示词模板</h1>
           <div class="head-actions">
             <button class="btn btn-soft" id="btnTplNew">＋ 新建模板</button>
           </div>
@@ -431,10 +416,7 @@
       <!-- 账号与画布 -->
       <section class="view hidden" id="view-account">
         <div class="page-head">
-          <div>
-            <h1>账号与画布</h1>
-            <p>即梦账号权益、授权状态与画布管理</p>
-          </div>
+          <h1>账号与画布</h1>
         </div>
         <div class="grid-2">
           <div class="card">
@@ -531,6 +513,46 @@
       <button class="btn btn-primary" id="btnWbOk">确认</button>
     </div>
   </div>
+</div>
+
+<!-- 自动更新进度弹窗（可最小化到后台 / 下载阶段可取消） -->
+<div class="upd-mask hidden" id="updateOverlay" role="dialog" aria-modal="true" aria-labelledby="updTitle">
+  <div class="upd-card">
+    <div class="upd-head">
+      <div class="upd-title-wrap">
+        <span class="modal-icon" id="updIcon">⬆</span>
+        <div>
+          <h3 id="updTitle">正在更新</h3>
+          <p class="upd-sub" id="updSub"></p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnUpdClose" type="button" title="关闭并转到后台更新">×</button>
+    </div>
+    <div class="upd-body">
+      <div class="upd-stage-row">
+        <span class="upd-stage" id="updStage">正在准备…</span>
+        <span class="upd-percent" id="updPercent"></span>
+      </div>
+      <div class="upd-bar" id="updBar"><div class="upd-bar-fill" id="updBarFill"></div></div>
+      <div class="upd-detail" id="updDetail"></div>
+      <div class="upd-error hidden" id="updError"></div>
+      <div class="upd-tip" id="updTip">更新在后台继续进行，可点击右下角进度条恢复此窗口。</div>
+    </div>
+    <div class="upd-foot">
+      <button class="btn btn-soft btn-sm" id="btnUpdMin" type="button">最小化到后台</button>
+      <button class="btn btn-soft btn-sm hidden" id="btnUpdCancel" type="button">取消更新</button>
+      <a class="btn btn-soft btn-sm hidden" id="updManualLink" href="https://github.com/xiaowuuuu11/zuoxi-video-workbench/releases/latest" target="_blank" rel="noopener">手动下载安装包</a>
+      <button class="btn btn-primary btn-sm hidden" id="btnUpdRetry" type="button">重试</button>
+      <button class="btn btn-primary btn-sm hidden" id="btnUpdDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 更新进度悬浮条（弹窗最小化后显示在右下角） -->
+<div class="upd-mini hidden" id="updMini" role="status" title="点击查看更新进度">
+  <span class="upd-mini-spin"></span>
+  <span id="updMiniText">正在更新…</span>
+  <button class="upd-mini-close" id="updMiniClose" type="button" title="隐藏">×</button>
 </div>
 
 <div class="toast-wrap" id="toastWrap"></div>

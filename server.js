@@ -248,6 +248,31 @@ function stderrOr(s) { return s || ''; }
 
 let authSwitchTask = null;
 
+// 自动更新任务状态（前端通过 /api/update/status 轮询获取进度）
+let updateTask = { state: 'idle', version: null, error: null, child: null, startedAt: 0, exiting: false };
+function buildUpdateStatus() {
+  const base = {
+    ok: true, state: updateTask.state, version: updateTask.version, error: updateTask.error,
+    startedAt: updateTask.startedAt, currentVersion: APP_VERSION,
+    canApply: process.env.ZUOXI_SUPERVISOR === '1'
+  };
+  if (updateTask.state === 'running') {
+    const p = updater.readProgress(15 * 60 * 1000);
+    if (p && p.stage !== 'cancelled') {
+      return Object.assign(base, {
+        stage: p.stage, message: p.message || '', received: Number(p.received) || 0,
+        total: Number(p.total) || 0, percent: Number(p.percent) || 0, speed: Number(p.speed) || 0,
+        startedAt: p.startedAt || updateTask.startedAt
+      });
+    }
+    return Object.assign(base, { stage: 'starting', message: '正在准备下载更新包', received: 0, total: 0, percent: 0, speed: 0 });
+  }
+  if (updateTask.state === 'restarting') {
+    return Object.assign(base, { stage: 'restarting', message: '下载完成，正在替换文件并重启工作台', received: 0, total: 0, percent: 100, speed: 0 });
+  }
+  return base;
+}
+
 async function handleAuthSwitchSuccess() {
   try {
     const [st, acct] = await Promise.all([
@@ -570,25 +595,76 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, info);
     }
 
-    // 下载并准备更新包；随后退出并返回退出码 42，由 run.bat 监管进程完成替换与重启
+    if (p === '/api/update/status' && req.method === 'GET') {
+      return send(res, 200, buildUpdateStatus());
+    }
+
     if (p === '/api/update/apply' && req.method === 'POST') {
       if (process.env.ZUOXI_SUPERVISOR !== '1') {
         return send(res, 200, { ok: false, error: '请通过 run.bat 启动工作台以启用自动更新' });
       }
+      if (updateTask.state === 'running' || updateTask.state === 'restarting') {
+        return send(res, 200, { ok: true, already: true, restarting: true, message: '更新正在进行中' });
+      }
       const { spawn } = require('child_process');
+      updater.clearProgress();
+      updateTask = { state: 'running', version: null, error: null, child: null, startedAt: Date.now(), exiting: false };
       const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'update.js'), '--prepare', '--require-update'], {
-        cwd: ROOT, windowsHide: true, stdio: 'ignore'
+        cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+      });
+      updateTask.child = child;
+      let out = '', err = '';
+      child.stdout.on('data', b => { out = (out + b.toString('utf8')).slice(-8000); });
+      child.stderr.on('data', b => { err = (err + b.toString('utf8')).slice(-8000); });
+      child.on('error', (e) => {
+        if (updateTask.state !== 'running') return;
+        updateTask.state = 'failed';
+        updateTask.error = '无法启动更新进程：' + (e.message || String(e));
+        updateTask.child = null;
       });
       child.on('close', code => {
-        if (code === 2) return; // 已是最新版本
-        if (code !== 0) {
-          console.error('[update] 下载更新包失败，退出码', code);
+        if (updateTask.state === 'cancelled' || updateTask.state === 'failed') return;
+        if (code === 2) {
+          updateTask.state = 'uptodate';
+          updateTask.error = '当前已是最新版本';
+          updateTask.child = null;
           return;
         }
+        if (code !== 0) {
+          const prog = updater.readProgress(10 * 60 * 1000);
+          let msg = prog && prog.stage === 'failed' ? prog.error : '';
+          if (!msg) { try { const j = JSON.parse(out.trim()); if (j && j.error) msg = j.error; } catch {} }
+          if (!msg) msg = (err || out || '').trim().slice(-300);
+          if (!msg) msg = `下载更新包失败（退出码 ${code}）`;
+          updateTask.state = 'failed';
+          updateTask.error = msg;
+          updateTask.child = null;
+          console.error('[update] 更新失败：', msg);
+          return;
+        }
+        updateTask.state = 'restarting';
+        updateTask.exiting = true;
+        updateTask.child = null;
         console.log('[update] 更新包已下载，正在退出以替换文件...');
-        server.close(() => process.exit(42));
+        try { server.close(() => process.exit(42)); } catch { process.exit(42); }
+        if (typeof server.closeAllConnections === 'function') { try { server.closeAllConnections(); } catch {} }
+        setTimeout(() => process.exit(42), 2500);
       });
-      return send(res, 200, { ok: true, restarting: true, message: '正在下载更新包，完成后将自动替换并重启' });
+      return send(res, 200, { ok: true, restarting: true, started: true, message: '已开始下载更新包' });
+    }
+
+    // 下载阶段允许取消（安装/替换阶段不可取消）
+    if (p === '/api/update/cancel' && req.method === 'POST') {
+      if (updateTask.state !== 'running' || !updateTask.child) {
+        return send(res, 200, { ok: false, error: '当前阶段无法取消更新' });
+      }
+      const child = updateTask.child;
+      updateTask.state = 'cancelled';
+      updateTask.child = null;
+      updateTask.error = '已取消更新';
+      try { child.kill(); } catch {}
+      updater.writeProgress({ stage: 'cancelled', message: '已取消更新', error: '已取消更新' });
+      return send(res, 200, { ok: true, cancelled: true });
     }
 
     if (p === '/api/account' && req.method === 'GET') {

@@ -406,19 +406,17 @@ function updateCloneCapacity() {
   const used = clone.images.length;
   const overflow = Math.max(0, used - clone.imageLimit);
   const modeLabel = uiMode === 'first_last_frame' ? '首帧图生视频' : uiMode === 'm2v_image' ? '多图参考（仅图片）' : '多模态参考';
-  $c('cloneCapacity').textContent = modeLabel + ' · 图片 ' + Math.min(used, clone.imageLimit) + '/' + clone.imageLimit + ' 张';
+  $c('cloneCapacity').textContent = `图片 ${Math.min(used, clone.imageLimit)}/${clone.imageLimit}`;
   $c('cloneAssetHint').textContent = uiMode === 'm2v_image'
-    ? '参考图片 ' + used + ' 张（上限 ' + clone.imageLimit + ' 张）· 动作参考：参考视频分镜' + (overflow ? ' · 超出部分自动截断' : '')
-    : '参考视频 ×1 + 参考图片 ' + used + ' 张（上限 ' + clone.imageLimit + ' 张）' + (overflow ? ' · 超出部分自动截断' : '');
+    ? `参考图片 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '')
+    : `参考视频 ×1 + 图 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '');
   const depthLabel = $c('cloneDepthUseLabel');
-  if (depthLabel) depthLabel.textContent = uiMode === 'm2v' ? '深度视频作为动作参考' : '参考视频深度辅助（动作写入提示词）';
+  if (depthLabel) depthLabel.textContent = '用深度参考';
   const durText = durTextOf(ms) || '-';
   $c('cloneParamNote').innerHTML =
-    '<div>当前模型 <b>' + esc(m?.displayName || model) + '</b> · 模式 <b>' + esc(modeLabel) + '</b>' + (uiMode === 'first_last_frame' && !state.account?.isVip ? '（非会员可用）' : '') + '</div>' +
-    '<div>参考图片上限 ' + clone.imageLimit + ' 张' + (uiMode === 'm2v' ? '（需给参考视频留 1 个位置）' : '') + ' · 时长 ' + esc(durText) + ' · 分辨率 ' + esc((ms.resolution || []).join(' / ')) + ' · 提示词上限 ' + esc(ms.promptMax || 0) + ' 字</div>' +
-    (uiMode === 'm2v_image' ? '<div>该模型只接收图片参考、不接收视频文件：人物与穿搭由参考图决定，动作和运镜按参考视频分镜写入提示词还原。</div>' : '') +
-    (overflow ? '<div class="warn">已超出 ' + overflow + ' 张，提交时仅送入前 ' + clone.imageLimit + ' 张。</div>' : '') +
-    (uiMode === 'm2v' && !state.account?.isVip ? '<div class="warn">当前账号非会员：多模态参考生成需 VIP（可先看提示词/报价，换 VIP 账号后即可提交）。</div>' : '');
+    '<div>' + esc(m?.displayName || model) + ' · ' + esc(modeLabel) + ' · 图上限 ' + clone.imageLimit + ' · 时长 ' + esc(durText) + '</div>' +
+    (overflow ? '<div class="warn">超出 ' + overflow + ' 张，仅送入前 ' + clone.imageLimit + ' 张</div>' : '') +
+    (uiMode === 'm2v' && !state.account?.isVip ? '<div class="warn">非会员需 VIP 才能提交多模态参考</div>' : '');
 
   const ratios = (ms.ratio || ['9:16']).filter(r => r !== 'adaptive');
   const selRatio = $c('cloneSelRatio');
@@ -507,7 +505,7 @@ async function cloneUploadAsset(kind, file) {
         updateCloneCapacity();
       };
       probe.src = r.localUrl;
-      $c('cloneDepthStatus').textContent = '参考视频已就绪，可点击「提取深度/白膜视频」（免费）';
+      $c('cloneDepthStatus').textContent = '可提取深度参考';
     } else {
       clone.images.push(r);
       clone.analysis = null;
@@ -539,7 +537,7 @@ async function cloneUploadImages(files) {
   }
   status.className = 'upload-status';
   status.textContent = `已上传 ${ok} 张参考图片，当前共 ${clone.images.length} 张（上限 ${clone.imageLimit} 张）`;
-  toast(`已添加 ${ok} 张参考图片，可点击「分析素材并生成提示词」`, ok ? 'success' : 'error');
+  toast(`已添加 ${ok} 张参考图片`, ok ? 'success' : 'error');
 }
 
 /* ---------- 深度/白膜视频提取 ---------- */
@@ -552,7 +550,7 @@ function resetCloneDepth() {
   $c('cloneDepthStatus').className = 'clone-depth-status';
   const btn = $c('btnCloneDepth');
   btn.disabled = !clone.video?.nodeId;
-  btn.textContent = '提取深度/白膜视频（免费）';
+  btn.textContent = '提取深度视频';
 }
 
 function cloneUseDepth() {
@@ -573,7 +571,7 @@ async function cloneDepthExtract() {
   btn.disabled = true;
   btn.textContent = '提取中…';
   st.className = 'clone-depth-status running';
-  st.textContent = '正在提取深度/白膜视频（免费，约 10–60 秒，不要关闭页面）…';
+  st.textContent = '正在提取深度视频…';
   clone.depth.status = 'running';
   clone.depth.error = null;
   try {
@@ -589,24 +587,24 @@ async function cloneDepthExtract() {
     clone.depth.outputFile = r.outputFile || null;
     clone.depth.resolution = state.config.featureClone?.depthResolution || '480p';
     btn.disabled = false;
-    btn.textContent = '重新提取深度/白膜视频';
+    btn.textContent = '重新提取深度';
     st.className = 'clone-depth-status done';
     if (r.outputFile) {
-      st.textContent = `深度/白膜视频已生成（免费 · 消耗 ${r.credits ?? 0} 积分），已作为动作参考`;
+      st.textContent = `深度视频已生成`;
       $c('cloneDepthPanel').classList.remove('hidden');
       $c('cloneDepthVideo').src = r.outputFile;
-      $c('cloneDepthMeta').innerHTML = `灰度深度/白膜视频 · 节点 ${esc(clone.depth.nodeId || '-')} · ${esc(clone.depth.resolution)}<br>已勾选「深度视频作为动作参考」：多模态模式下送模型，首尾帧模式下写入提示词约束`;
+      $c('cloneDepthMeta').textContent = `${esc(clone.depth.resolution)} · 深度参考`;
     } else {
-      st.textContent = '深度/白膜视频已生成（免费），但本地预览下载失败，节点已保留在画布中';
+      st.textContent = '深度视频已生成（本地预览不可用）';
     }
-    toast('深度/白膜视频已生成', 'success');
+    toast('深度视频已生成', 'success');
     if (clone.analysis) cloneGeneratePrompt().catch(() => {});
     scheduleCloneQuote(200);
   } catch (e) {
     clone.depth.status = 'error';
     clone.depth.error = e.message;
     btn.disabled = false;
-    btn.textContent = '重新提取深度/白膜视频';
+    btn.textContent = '重新提取深度';
     st.className = 'clone-depth-status error';
     st.textContent = '深度提取失败：' + e.message;
     toast('深度提取失败：' + e.message, 'error');
@@ -681,7 +679,7 @@ async function cloneAnalyzeAndPrompt() {
   let visionOk = false;
   try { visionOk = !!(await api('/api/vision')).ready; } catch (e) { visionOk = false; }
   if (!visionOk) {
-    const msg = '未配置豆包视觉（缺 API Key 或视觉模型）。为避免把白底误判为衣服颜色、把上身图误判成平铺图，本地像素粗判已停用。请在下方「豆包视觉」卡片填入火山方舟 API Key 与视觉模型 ID（如 doubao-seed-2-1-turbo-260628），点击「保存并使用」后再分析。';
+    const msg = '请先填写豆包 API Key，保存并测试连接';
     if (warnEl) { warnEl.textContent = msg; warnEl.classList.remove('hidden'); }
     $c('visionNeedKeyBar')?.classList.remove('hidden');
     const vs = $c('visionState');

@@ -22,6 +22,7 @@ function log(obj) {
   process.stdout.write(JSON.stringify(obj, null, 2) + '\n');
 }
 function fail(msg, code = 1) {
+  core.writeProgress({ stage: 'failed', error: msg, message: '更新失败' });
   log({ ok: false, error: msg });
   process.exit(code);
 }
@@ -60,15 +61,23 @@ function isServerRunning() {
     .catch(() => false);
 }
 async function prepare() {
+  const startedAt = Date.now();
+  core.clearProgress();
+  core.writeProgress({ stage: 'checking', message: '正在检查最新版本信息', startedAt });
   const info = await core.buildUpdateInfo();
   if (!info.ok) throw new Error(info.error || '检查更新失败');
   if (!force && !info.updateAvailable) {
+    core.writeProgress({ stage: 'uptodate', currentVersion: info.currentVersion, latestVersion: info.latestVersion, message: '当前已是最新版本', startedAt });
     return { ok: true, upToDate: true, currentVersion: info.currentVersion, latestVersion: info.latestVersion };
   }
   if (!info.asset) throw new Error('最新版本没有可下载的 Windows 安装包（zip）');
   fs.mkdirSync(CACHE, { recursive: true });
   const zipPath = path.join(CACHE, path.basename(info.asset.downloadUrl.split('?')[0]) || `update-${info.latestVersion}.zip`);
   const downloadUrl = info.asset.downloadUrl;
+  const version = info.latestVersion;
+  const totalHint = Number(info.asset.size) || 0;
+
+  core.writeProgress({ stage: 'downloading', version, received: 0, total: totalHint, percent: 0, speed: 0, message: '正在下载安装包', startedAt });
 
   let expectedHash = null;
   if (info.checksumAsset) {
@@ -82,14 +91,29 @@ async function prepare() {
     } catch {}
   }
 
-  const dl = await core.httpGet(downloadUrl, { timeoutMs: 180000 });
+  const dlStart = Date.now();
+  let lastProgressAt = 0;
+  const dl = await core.httpRequest(downloadUrl, {
+    timeoutMs: 600000,
+    onProgress: (received, total) => {
+      const now = Date.now();
+      if (now - lastProgressAt < 180) return;
+      lastProgressAt = now;
+      const tot = Number(total) || totalHint || 0;
+      const percent = tot ? Math.min(99, Math.floor(received / tot * 100)) : 0;
+      const speed = Math.round(received / Math.max(0.2, (now - dlStart) / 1000));
+      core.writeProgress({ stage: 'downloading', version, received, total: tot, percent, speed, message: '正在下载安装包', startedAt });
+    }
+  });
   if (dl.status !== 200) throw new Error(`下载更新包失败（HTTP ${dl.status}）`);
+  core.writeProgress({ stage: 'verifying', version, received: dl.body.length, total: totalHint || dl.body.length, percent: 100, speed: 0, message: '正在校验文件完整性', startedAt });
   fs.writeFileSync(zipPath, dl.body);
   const actualHash = sha256File(zipPath);
   if (expectedHash && expectedHash !== actualHash) {
     fs.unlinkSync(zipPath);
     throw new Error('更新包校验失败（SHA256 不匹配），已取消安装');
   }
+  core.writeProgress({ stage: 'ready', version, received: dl.body.length, total: dl.body.length, percent: 100, speed: 0, message: '下载并校验完成，准备安装', startedAt });
   const prepared = {
     ok: true, version: info.latestVersion, previousVersion: info.currentVersion,
     zipPath, sha256: actualHash, assetName: info.asset.name,
@@ -112,6 +136,8 @@ async function apply() {
   }
   if (!fs.existsSync(prepared.zipPath)) throw new Error('更新包文件不存在：' + prepared.zipPath);
 
+  const startedAt = Date.now();
+  core.writeProgress({ stage: 'extracting', version: prepared.version, message: '正在解压更新包', percent: 100, startedAt });
   fs.rmSync(STAGING, { recursive: true, force: true });
   fs.mkdirSync(STAGING, { recursive: true });
   expandZip(prepared.zipPath, STAGING);
@@ -127,6 +153,7 @@ async function apply() {
     fs.mkdirSync(backupDir, { recursive: true });
     fs.copyFileSync(cfg, path.join(backupDir, `config-${Date.now()}.json`));
   }
+  core.writeProgress({ stage: 'replacing', version: prepared.version, message: '正在替换程序文件', percent: 100, startedAt });
   copyTree(sourceRoot, core.APP_ROOT);
 
   // 记录更新历史
@@ -141,6 +168,7 @@ async function apply() {
 
   fs.rmSync(STAGING, { recursive: true, force: true });
   try { fs.unlinkSync(PREPARED); } catch {}
+  core.writeProgress({ stage: 'done', version: prepared.version, message: '更新完成，正在重启工作台', percent: 100, startedAt });
   return { ok: true, updated: true, from: prepared.previousVersion || current, to: prepared.version };
 }
 

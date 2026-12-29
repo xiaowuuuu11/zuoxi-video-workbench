@@ -1,6 +1,7 @@
 // 版本更新核心：GitHub Releases 查询、版本比较、代理兼容的 HTTP 下载
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
@@ -8,6 +9,26 @@ const { URL } = require('url');
 
 const APP_ROOT = path.resolve(__dirname, '..');
 const PKG_FILE = path.join(APP_ROOT, 'package.json');
+const UPDATE_CACHE = path.join(os.tmpdir(), 'zuoxi-video-workbench-update');
+const PROGRESS_FILE = path.join(UPDATE_CACHE, 'progress.json');
+
+function writeProgress(obj) {
+  try {
+    fs.mkdirSync(UPDATE_CACHE, { recursive: true });
+    fs.writeFileSync(PROGRESS_FILE, JSON.stringify(Object.assign({ updatedAt: Date.now() }, obj)), 'utf8');
+  } catch {}
+}
+function readProgress(maxAgeMs = 10 * 60 * 1000) {
+  try {
+    const raw = fs.readFileSync(PROGRESS_FILE, 'utf8');
+    const p = JSON.parse(raw);
+    if (maxAgeMs && Date.now() - Number(p.updatedAt || 0) > maxAgeMs) return null;
+    return p;
+  } catch { return null; }
+}
+function clearProgress() {
+  try { fs.unlinkSync(PROGRESS_FILE); } catch {}
+}
 
 function getPkg() {
   try { return JSON.parse(fs.readFileSync(PKG_FILE, 'utf8')); }
@@ -65,7 +86,13 @@ function httpRequest(url, options = {}) {
         return httpRequest(next, Object.assign({}, options, { maxRedirects: maxRedirects - 1 })).then(resolve, reject);
       }
       const chunks = [];
-      res.on('data', c => chunks.push(c));
+      const total = Number(res.headers['content-length']) || 0;
+      let received = 0;
+      res.on('data', c => {
+        chunks.push(c);
+        received += c.length;
+        if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+      });
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
       res.on('error', reject);
     };
@@ -111,7 +138,14 @@ function httpRequest(url, options = {}) {
             if (maxRedirects <= 0) return reject(new Error('重定向次数过多'));
             return httpRequest(new URL(respHeaders.location, url).toString(), Object.assign({}, options, { maxRedirects: maxRedirects - 1 })).then(resolve, reject);
           }
-          secure.on('data', d => { body = Buffer.concat([body, d]); });
+          const total = Number(respHeaders['content-length']) || 0;
+          let received = body.length;
+          if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+          secure.on('data', d => {
+            body = Buffer.concat([body, d]);
+            received += d.length;
+            if (typeof options.onProgress === 'function') { try { options.onProgress(received, total); } catch {} }
+          });
           secure.on('end', () => resolve({ status, headers: respHeaders, body }));
         };
         secure.on('secureConnect', onSecure);
@@ -190,5 +224,6 @@ async function buildUpdateInfo(options = {}) {
 
 module.exports = {
   APP_ROOT, getPkg, getVersion, getRepo, getUpdateConfig,
-  parseSemver, compareVersions, httpRequest, httpGet, fetchLatestRelease, pickAsset, buildUpdateInfo
+  parseSemver, compareVersions, httpRequest, httpGet, fetchLatestRelease, pickAsset, buildUpdateInfo,
+  UPDATE_CACHE, PROGRESS_FILE, writeProgress, readProgress, clearProgress
 };

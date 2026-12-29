@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
-title 检查更新 - 左西视频工作台
+title ������ - ������Ƶ����̨
 
 set "NODE_EXE="
 if exist "%~dp0runtime\node\node.exe" set "NODE_EXE=%~dp0runtime\node\node.exe"
@@ -21,19 +21,19 @@ if not defined NODE_EXE (
 )
 :node_found
 if not defined NODE_EXE (
-  echo [错误] 未检测到 Node.js 18 或更高版本，请先安装：https://nodejs.org/
+  echo [����] δ��⵽ Node.js 18 ����߰汾�����Ȱ�װ��https://nodejs.org/
   pause
   exit /b 1
 )
 
 "%NODE_EXE%" scripts\update.js --check
 echo.
-set /p "ANS=是否现在检查并安装更新？(Y/N): "
+set /p "ANS=�Ƿ����ڼ�鲢��װ���£�(Y/N): "
 if /i not "%ANS%"=="Y" exit /b 0
 
 netstat -ano | findstr /c:":8765" | findstr /i "LISTENING" >nul 2>nul
 if not errorlevel 1 (
-  echo 请先关闭正在运行的左西视频工作台窗口，再运行本脚本。
+  echo ���ȹر��������е�������Ƶ����̨���ڣ������б��ű���
   pause
   exit /b 1
 )

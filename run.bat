@@ -1,13 +1,18 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
-title å·¦è¥¿è§†é¢‘å·¥ä½œå°
+title ×óÎ÷ÊÓÆµ¹¤×÷Ì¨
 set "ZUOXI_SUPERVISOR=1"
 
-rem --- å®šä½ Node.jsï¼šéšåŒ…å†…ç½®ä¼˜å…ˆï¼Œå…¶æ¬¡ç³»ç»Ÿ PATHï¼Œæœ€åŽ WorkBuddy å†…ç½® ---
+echo ============================================
+echo   ×óÎ÷ÊÓÆµ¹¤×÷Ì¨ ÕýÔÚÆô¶¯£¬ÇëÉÔºò...
+echo ============================================
+
+rem --- ¶¨Î» Node.js£ºËæ°üÄÚÖÃÓÅÏÈ£¬Æä´ÎÏµÍ³ PATH£¬×îºó WorkBuddy ÄÚÖÃ ---
 set "NODE_EXE="
 if exist "%~dp0runtime\node\node.exe" set "NODE_EXE=%~dp0runtime\node\node.exe"
 if not defined NODE_EXE (
+  echo [ÌáÊ¾] Î´ÕÒµ½ÄÚÖÃÔËÐÐÊ± runtime\node\node.exe£¬³¢ÊÔÏµÍ³ Node...
   where node >nul 2>nul && set "NODE_EXE=node"
 )
 if not defined NODE_EXE (
@@ -23,22 +28,30 @@ if not defined NODE_EXE (
 )
 :node_found
 if not defined NODE_EXE (
-  echo [é”™è¯¯] æœªæ£€æµ‹åˆ° Node.js 18 æˆ–æ›´é«˜ç‰ˆæœ¬ï¼Œè¯·å…ˆå®‰è£…ï¼šhttps://nodejs.org/
+  echo [´íÎó] Î´¼ì²âµ½ Node.js 18 »ò¸ü¸ß°æ±¾£¬ÇëÏÈ°²×°£ºhttps://nodejs.org/
+  echo [ÌáÊ¾] ÈôÒÑ½âÑ¹°²×°°ü£¬ÇëÈ·ÈÏ runtime\node\node.exe ´æÔÚ¡£
+  pause
+  exit /b 1
+)
+"!NODE_EXE!" -v >nul 2>nul
+if errorlevel 1 (
+  echo [´íÎó] Node ÔËÐÐÊ±ÎÞ·¨Æô¶¯£¬¿ÉÄÜÊÇÎÄ¼þËð»µ»ò±»°²È«Èí¼þÀ¹½Ø¡£
+  echo [ÌáÊ¾] ÇëÖØÐÂÍêÕû½âÑ¹Ñ¹Ëõ°ü£¬²¢ÔÊÐí Windows °²È«ÖÐÐÄ/É±¶¾Èí¼þ·ÅÐÐ¡£
   pause
   exit /b 1
 )
 
-rem --- é¿å…é‡å¤å¯åŠ¨ ---
+rem --- ±ÜÃâÖØ¸´Æô¶¯ ---
 netstat -ano | findstr /c:":8765" | findstr /i "LISTENING" >nul 2>nul
 if not errorlevel 1 (
-  echo è§†é¢‘å·¥ä½œå°å·²åœ¨è¿è¡Œï¼Œæ­£åœ¨æ‰“å¼€é¡µé¢...
+  echo ÊÓÆµ¹¤×÷Ì¨ÒÑÔÚÔËÐÐ£¬ÕýÔÚ´ò¿ªÒ³Ãæ...
   start "" "http://127.0.0.1:8765/"
   exit /b 0
 )
 
 set "OPENED_ONCE=0"
 :loop
-echo æ­£åœ¨å¯åŠ¨å·¦è¥¿è§†é¢‘å·¥ä½œå°ï¼šhttp://127.0.0.1:8765/
+echo ÕýÔÚÆô¶¯×óÎ÷ÊÓÆµ¹¤×÷Ì¨£ºhttp://127.0.0.1:8765/
 if "%OPENED_ONCE%"=="0" (
   start "" /min "%~dp0open-page.bat"
   set "OPENED_ONCE=1"
@@ -49,8 +62,8 @@ set "EXIT_CODE=!ERRORLEVEL!"
 
 if "!EXIT_CODE!"=="42" (
   echo.
-  echo [æ›´æ–°] å·²ä¸‹è½½æ–°ç‰ˆå®‰è£…åŒ…ï¼Œæ­£åœ¨æ›¿æ¢æ–‡ä»¶å¹¶é‡å¯...
-  rem ä½¿ç”¨ä¸´æ—¶å‰¯æœ¬çš„ Node æ‰§è¡Œæ›¿æ¢ï¼Œé¿å…å ç”¨å†…ç½® runtime\node\node.exe
+  echo [¸üÐÂ] ÒÑÏÂÔØÐÂ°æ°²×°°ü£¬ÕýÔÚÌæ»»ÎÄ¼þ²¢ÖØÆô...
+  rem Ê¹ÓÃÁÙÊ±¸±±¾µÄ Node Ö´ÐÐÌæ»»£¬±ÜÃâÕ¼ÓÃÄÚÖÃ runtime\node\node.exe
   set "UPDATER_NODE=!NODE_EXE!"
   if /i not "!NODE_EXE!"=="node" (
     set "TMPNODE=%TEMP%\zuoxi-updater-node.exe"
@@ -59,7 +72,7 @@ if "!EXIT_CODE!"=="42" (
   )
   "!UPDATER_NODE!" scripts\update.js --apply
   if errorlevel 1 (
-    echo [æ›´æ–°] è‡ªåŠ¨æ›¿æ¢å¤±è´¥ï¼Œå°†ä»¥å½“å‰ç‰ˆæœ¬ç»§ç»­å¯åŠ¨
+    echo [¸üÐÂ] ×Ô¶¯Ìæ»»Ê§°Ü£¬½«ÒÔµ±Ç°°æ±¾¼ÌÐøÆô¶¯
     pause
   )
   goto :loop
@@ -67,6 +80,6 @@ if "!EXIT_CODE!"=="42" (
 
 if "!EXIT_CODE!"=="0" exit /b 0
 echo.
-echo [é”™è¯¯] æœåŠ¡å¼‚å¸¸é€€å‡ºï¼ˆä»£ç  !EXIT_CODE!ï¼‰ï¼Œè¯·æŸ¥çœ‹ä¸Šæ–¹æ—¥å¿—ä¿¡æ¯ã€‚
+echo [´íÎó] ·þÎñÒì³£ÍË³ö£¨´úÂë !EXIT_CODE!£©£¬Çë²é¿´ÉÏ·½ÈÕÖ¾ÐÅÏ¢¡£
 pause
 exit /b !EXIT_CODE!

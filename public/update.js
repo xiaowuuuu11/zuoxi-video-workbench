@@ -21,7 +21,7 @@
 
   function setVersion(v) {
     const el = $('versionText');
-    if (el) el.textContent = 'v' + String(v || '0.2.0').replace(/^v/i, '');
+    if (el) el.textContent = 'v' + String(v || '0.2.1').replace(/^v/i, '');
   }
 
   function showBanner(info) {
@@ -146,7 +146,7 @@
   }
 
   function init() {
-    setVersion('0.2.0');
+    setVersion('0.2.1');
     $('btnCheckUpdate')?.addEventListener('click', () => checkUpdate(true));
     $('btnUpdateNow')?.addEventListener('click', applyUpdate);
     $('btnUpdateLater')?.addEventListener('click', () => {

@@ -1,27 +1,27 @@
 @echo off
 cd /d "%~dp0"
-title çŽ¯å¢ƒè‡ªæ£€ - å·¦è¥¿è§†é¢‘å·¥ä½œå°
-echo æ­£åœ¨æ£€æŸ¥å†…ç½®è¿è¡ŒçŽ¯å¢ƒ...
+title »·¾³×Ô¼ì - ×óÎ÷ÊÓÆµ¹¤×÷Ì¨
+echo ÕýÔÚ¼ì²éÄÚÖÃÔËÐÐ»·¾³...
 
 set "BUNDLED_PY=%~dp0runtime\python\python.exe"
 if exist "%BUNDLED_PY%" (
-  "%BUNDLED_PY%" -c "import PIL, imageio_ffmpeg; print('[OK] å†…ç½® Python 3.13 + Pillow + ffmpeg å·²å°±ç»ªï¼Œæ— éœ€é¢å¤–å®‰è£…')"
+  "%BUNDLED_PY%" -c "import PIL, imageio_ffmpeg; print('[OK] ÄÚÖÃ Python 3.13 + Pillow + ffmpeg ÒÑ¾ÍÐ÷£¬ÎÞÐè¶îÍâ°²×°')"
   if not errorlevel 1 (
     echo.
-    echo å…¨éƒ¨ä¾èµ–å·²å†…ç½®ï¼Œç›´æŽ¥åŒå‡» run.bat å¯åŠ¨å³å¯ã€‚
+    echo È«²¿ÒÀÀµÒÑÄÚÖÃ£¬Ö±½ÓË«»÷ run.bat Æô¶¯¼´¿É¡£
     pause
     exit /b 0
   )
-  echo [æç¤º] å†…ç½® Python ä¾èµ–å¼‚å¸¸ï¼Œå°è¯•ä¿®å¤...
+  echo [ÌáÊ¾] ÄÚÖÃ Python ÒÀÀµÒì³££¬³¢ÊÔÐÞ¸´...
 )
 
-echo æ­£åœ¨å®‰è£…ç´ æåˆ†æžæ‰€éœ€çš„ Python ä¾èµ–...
+echo ÕýÔÚ°²×°ËØ²Ä·ÖÎöËùÐèµÄ Python ÒÀÀµ...
 python -m pip install -r requirements.txt
 if errorlevel 1 (
   echo.
-  echo [é”™è¯¯] å®‰è£…å¤±è´¥ï¼Œè¯·ç¡®è®¤å·²å®‰è£… Python 3.10+ å¹¶å‹¾é€‰ Add to PATH
+  echo [´íÎó] °²×°Ê§°Ü£¬ÇëÈ·ÈÏÒÑ°²×° Python 3.10+ ²¢¹´Ñ¡ Add to PATH
 ) else (
   echo.
-  echo å®‰è£…å®Œæˆï¼Œå¯ä»¥åŒå‡» run.bat å¯åŠ¨å·¥ä½œå°
+  echo °²×°Íê³É£¬¿ÉÒÔË«»÷ run.bat Æô¶¯¹¤×÷Ì¨
 )
 pause

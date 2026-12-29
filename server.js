@@ -34,7 +34,7 @@ const CLI = (() => {
 const PY_EXE = runtime.pythonExe();
 const APP_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; }
-  catch { return '0.2.0'; }
+  catch { return '0.2.1'; }
 })();
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 8765);

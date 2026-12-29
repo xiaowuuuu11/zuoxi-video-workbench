@@ -11,9 +11,9 @@ const PKG_FILE = path.join(APP_ROOT, 'package.json');
 
 function getPkg() {
   try { return JSON.parse(fs.readFileSync(PKG_FILE, 'utf8')); }
-  catch { return { version: '0.2.0', update: {} }; }
+  catch { return { version: '0.2.1', update: {} }; }
 }
-function getVersion() { return getPkg().version || '0.2.0'; }
+function getVersion() { return getPkg().version || '0.2.1'; }
 function getRepo() {
   const fromEnv = (process.env.UPDATE_REPO || '').trim();
   if (fromEnv) return fromEnv.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');

@@ -431,7 +431,7 @@ function updateCloneCapacity() {
   $c('cloneParamNote').innerHTML =
     '<div>' + esc(m?.displayName || model) + ' · ' + esc(modeLabel) + ' · 图上限 ' + clone.imageLimit + ' · 时长 ' + esc(durText) + '</div>' +
     (overflow ? '<div class="warn">超出 ' + overflow + ' 张，仅送入前 ' + clone.imageLimit + ' 张</div>' : '') +
-    (uiMode === 'm2v' && !state.account?.isVip ? '<div class="warn">非会员需 VIP 才能提交多模态参考</div>' : '');
+    (uiMode === 'm2v' && !state.account?.isVip ? '<div class="warn">多模态参考需 VIP，请选「首帧图生视频」</div>' : '');
 
   const ratios = (ms.ratio || ['9:16']).filter(r => r !== 'adaptive');
   const selRatio = $c('cloneSelRatio');
@@ -851,10 +851,13 @@ async function submitClone(creditCeiling = null, submitId = null) {
   };
 
   const btn = $c('btnCloneSubmit');
+  const lbl = $c('cloneSubmitLabel');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 185000);
   btn.disabled = true;
-  btn.textContent = '提交中…';
+  if (lbl) lbl.textContent = '提交中…'; else btn.textContent = '提交中…';
   try {
-    const r = await post('/api/generate', payload);
+    const r = await post('/api/generate', payload, { signal: ctrl.signal });
     if (r.job?.projectId) state.projectId = r.job.projectId;
     if (r.truncatedImages > 0) toast(`已按模型上限自动截断 ${r.truncatedImages} 张参考图片`, 'error');
     if (r.needsApproval) {
@@ -868,9 +871,16 @@ async function submitClone(creditCeiling = null, submitId = null) {
     loadJobs();
     loadAccount();
   } catch (e) {
-    toast('提交失败：' + e.message, 'error');
+    const msg = e.message || '提交失败';
+    if (/VIP|会员|permission denied/i.test(msg)) {
+      toast('所选模型或模式需要 VIP 会员，请在模型下拉选择「首帧图生视频」分组', 'error');
+    } else {
+      toast('提交失败：' + msg, 'error');
+    }
   } finally {
+    clearTimeout(timer);
     btn.disabled = false;
+    if (lbl) lbl.textContent = '';
     if (typeof updateCostUI === 'function') updateCostUI('clone');
   }
 }
@@ -914,7 +924,7 @@ async function loadVisionUI() {
     $c('visionBaseUrl').value = c.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3';
     $c('visionModel').value = c.model || 'doubao-seed-2-1-turbo-260628';
     $c('visionKey').value = '';
-    $c('visionKey').placeholder = c.hasKey ? '已保存（留空则不修改）' : '粘贴火山方舟 ARK_API_KEY';
+    $c('visionKey').placeholder = c.hasKey ? '已保存（留空则不修改）' : 'API Key';
     $c('visionState').textContent = r.ready ? `已就绪 · ${c.model}` : '未配置（需填 Key 与视觉模型）';
     $c('visionState').className = 'hint ' + (r.ready ? 'ok' : 'warn');
     $c('visionNeedKeyBar')?.classList.toggle('hidden', !!r.ready);

@@ -1346,7 +1346,8 @@ const server = http.createServer(async (req, res) => {
         if (creditCeiling != null) args.push('--credit-ceiling', String(creditCeiling));
       }
 
-      const r = await runCli(args);
+      const r = await runCli(args, 180000);
+      if (r.code === 124) return send(res, 200, { ok: false, error: '生成请求超时（3 分钟），请检查网络或即梦 CLI 状态后重试', job: null });
       const quote = extractQuote(r);
       const approvalNeeded = isApprovalNeeded(r);
       const sid = extractSubmission(r) || submitId;

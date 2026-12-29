@@ -28,8 +28,8 @@ async function api(path, opts = {}) {
   if (!r.ok || data.ok === false) throw new Error(data.error || '请求失败');
   return data;
 }
-function post(path, body) {
-  return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+function post(path, body, opts = {}) {
+  return api(path, Object.assign({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }, opts));
 }
 function put(path, body) {
   return api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -256,7 +256,7 @@ function updateCostUI(page) {
   if (btn && !btn.disabled) {
     const c = r && r.ok && r.credits != null ? r.credits : null;
     const lbl = $('cloneSubmitLabel');
-    const text = c != null ? `开始复刻 · 预计 ${c} 积分` : '开始复刻';
+    const text = c != null ? `开始生成 · 预计 ${c} 积分` : '开始生成';
     if (lbl) lbl.textContent = text; else btn.textContent = text;
   }
 }

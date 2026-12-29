@@ -213,7 +213,12 @@ function renderModelTrigger() {
   const cur = $c('cloneModelCurrent');
   if (!cur) return;
   const { model, uiMode, m, ms } = cloneSpecInfo();
-  if (!model || !ms) { cur.innerHTML = '<span class="msel-placeholder">请选择模型</span>'; return; }
+  if (!model || !ms) {
+    cur.innerHTML = state.modelError
+      ? '<span class="msel-placeholder">模型加载失败 · 点击重试</span>'
+      : '<span class="msel-placeholder">请选择模型</span>';
+    return;
+  }
   const cap = capForMode(ms, uiMode);
   const dur = durTextOf(ms);
   cur.innerHTML =
@@ -256,11 +261,15 @@ function renderModelDropdown() {
     }
   }
   if (!html) {
-    html = '<div class="msel-empty">没有匹配「' + esc(q) + '」的模型<br><span>试试输入：可灵、kling、4.5、seedance、wan</span></div>';
+    html = state.modelError
+      ? '<div class="msel-empty">模型列表加载失败<br><span>' + esc(state.modelError) + '</span><br><button type="button" class="btn btn-soft btn-sm" id="btnReloadModels">重新加载模型</button></div>'
+      : '<div class="msel-empty">没有匹配「' + esc(q) + '」的模型<br><span>试试输入：可灵、kling、4.5、seedance、wan</span></div>';
   }
   listEl.innerHTML = html;
   mselState.activePos = mselState.visible.length ? 0 : -1;
-  if (footEl) footEl.textContent = q ? ('匹配 ' + mselState.visible.length + ' / ' + modelEntries.length + ' 个模型选项') : ('共 ' + modelEntries.length + ' 个模型选项 · 输入关键词可快速过滤');
+  if (footEl) footEl.textContent = q
+    ? ('匹配 ' + mselState.visible.length + ' / ' + modelEntries.length + ' 个模型选项')
+    : (modelEntries.length ? ('共 ' + modelEntries.length + ' 个模型选项 · 输入关键词可快速过滤') : (state.modelError ? '模型列表不可用' : '暂无模型'));
 }
 
 function syncActiveItemUI() {
@@ -342,7 +351,13 @@ function bindModelPickerEvents() {
     renderModelDropdown();
     syncActiveItemUI();
   });
-  listEl.addEventListener('click', (e) => {
+  listEl.addEventListener('click', async (e) => {
+    if (e.target?.id === 'btnReloadModels') {
+      e.stopPropagation();
+      if (window.loadModels) await window.loadModels();
+      renderModelDropdown();
+      return;
+    }
     const item = e.target.closest('[data-msel-pos]');
     if (item) pickModelAt(Number(item.dataset.mselPos));
   });
@@ -371,7 +386,7 @@ function renderCloneModels() {
       '<option value="' + esc(e.model) + '" data-mode="' + esc(e.uiMode) + '" data-key="' + esc(e.key) + '">' + esc(e.name) + '</option>'
     ).join('') + '</optgroup>';
   }
-  sel.innerHTML = html || '<option value="">无可用模型</option>';
+  sel.innerHTML = html || ('<option value="">' + (state.modelError ? '模型加载失败（点下拉重试）' : '无可用模型') + '</option>');
 
   // 选择优先级：保留原选择（含模式）；非会员优先 Seedance 1.0 Fast 首帧；会员优先配置的默认模型
   const opts = [...sel.options].filter(o => o.value);

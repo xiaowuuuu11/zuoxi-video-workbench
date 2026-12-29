@@ -1149,3 +1149,4 @@ textarea.mono, #txtTemplate { font-family: var(--font-mono); font-size: 12px; }
 .dark .upload-slot-images .upload-box { background: #1D232C; border-color: #405772; }
 .dark .upload-slot-video .upload-box:hover { border-color: #dcb26b; }
 .dark .upload-slot-images .upload-box:hover { border-color: #8CB8F0; }
+.msel-empty .btn { margin-top: 10px; }

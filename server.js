@@ -362,9 +362,9 @@ function modeSpec(mode) {
   };
 }
 
-async function getVideoModels() {
+async function getVideoModelsDetailed() {
   const r = await runCli(['model', 'ls', '--type', 'video', '--format', 'json']);
-  return (r.json?.data?.items || []).map(m => {
+  const items = (r.json?.data?.items || []).map(m => {
     const find = name => m.modes.find(x => x.name === name);
     const rec = find('recreate');
     return {
@@ -377,6 +377,22 @@ async function getVideoModels() {
       recreate: rec ? modeSpec(rec) : null
     };
   });
+  if (items.length) return { items, error: null };
+
+  let err = r.json?.error?.message || r.json?.error?.detail || r.json?.message || String(r.stderr || '').trim().slice(-400) || r.error || '';
+  if (!err && r.code !== 0) err = `即梦 CLI 执行失败（退出码 ${r.code}）`;
+  if (!err) err = '即梦 CLI 未返回视频模型列表';
+  // 附带登录态诊断：模型目录依赖 CLI 本地登录态
+  try {
+    const st = await runCli(['auth', 'status', '--format', 'json'], 15000);
+    if (st.json?.data?.loggedIn === false) err = '即梦账号未登录或登录已过期，请在右上角扫码授权后重试';
+    else if (st.error && !r.json?.error) err = `即梦 CLI 无法启动：${st.error}（请确认杀毒软件未拦截 bin/dreamina-canvas.exe）`;
+  } catch {}
+  return { items: [], error: err };
+}
+
+async function getVideoModels() {
+  return (await getVideoModelsDetailed()).items;
 }
 
 // 报价草稿节点状态（单例草稿节点，参数变化时 edit 复用，避免画布堆满空节点）
@@ -747,7 +763,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/models' && req.method === 'GET') {
-      return send(res, 200, { ok: true, items: await getVideoModels() });
+      const d = await getVideoModelsDetailed();
+      return send(res, 200, { ok: true, items: d.items, error: d.error });
     }
 
     // 实时积分报价：用即梦草稿节点 + node quote 取真实消耗

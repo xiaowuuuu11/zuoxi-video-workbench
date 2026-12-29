@@ -125,11 +125,21 @@ async function loadConfig() {
   } catch (e) { toast('配置加载失败：' + e.message, 'error'); }
 }
 
-async function loadModels() {
+async function loadModels(silent) {
   try {
     const r = await api('/api/models');
     state.models = r.items || [];
-  } catch (e) { toast('模型列表加载失败：' + e.message, 'error'); }
+    state.modelError = r.error || '';
+    if (state.modelError && !silent) toast('模型列表加载失败：' + state.modelError, 'error');
+    if (window.refreshCloneUI) window.refreshCloneUI();
+    return r;
+  } catch (e) {
+    state.models = [];
+    state.modelError = e.message || '模型列表请求失败';
+    if (!silent) toast('模型列表加载失败：' + state.modelError, 'error');
+    if (window.refreshCloneUI) window.refreshCloneUI();
+    return { ok: false, items: [], error: state.modelError };
+  }
 }
 
 async function loadAccount() {
@@ -708,7 +718,7 @@ function bindEvents() {
       const r = await post(isSwitch ? '/api/auth/switch/start' : '/api/auth/login');
       if (r.directSuccess) {
         closeAuthSwitchModal(false);
-        await loadAccount(); await loadCanvas();
+        await loadAccount(); await loadCanvas(); await loadModels(true);
         return toast(isSwitch ? '已切换并登录成功' : '授权成功', 'success');
       }
       if (!r.ok || !r.verificationUrl) throw new Error(r.error || '未获取到授权链接');
@@ -728,6 +738,7 @@ function bindEvents() {
             $('authSwitchModal').classList.add('hidden');
             await loadAccount();
             await loadCanvas();
+            await loadModels(true);
             toast((isSwitch ? '已切换到账号：' : '授权成功：') + (st.account?.displayName || '已登录账号'), 'success');
           } else if (st.state === 'error') {
             clearInterval(authSwitchTimer); authSwitchTimer = null;
@@ -775,6 +786,7 @@ function bindEvents() {
 window.wbConfirm = wbConfirm;
 window.jobStatusText = jobStatusText;
 window.fmtTime = fmtTime;
+window.loadModels = loadModels;
 
 if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
 else init();

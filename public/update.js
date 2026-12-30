@@ -2,6 +2,8 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const CACHE_KEY = 'zxwb_update_check';
+  const DISMISS_KEY = 'zxwb_dismiss_update';
+  const HIDE_BANNER_KEY = 'zxwb_hide_banner';
   const CACHE_TTL = 30 * 60 * 1000;
   let updateInfo = null;
   let checking = false;
@@ -41,11 +43,48 @@
     if (el) el.textContent = 'v' + String(v || '0.2.1').replace(/^v/i, '');
   }
 
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function formatInline(s) {
+    return escHtml(s)
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
+  // 将 GitHub Release 正文解析为「本次更新内容」条目
+  function parseReleaseNotes(raw) {
+    const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+    const items = [];
+    let buf = [];
+    const flush = () => {
+      const t = buf.join(' ').trim();
+      if (t) items.push(t);
+      buf = [];
+    };
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i].trim();
+      if (!line) { flush(); continue; }
+      if (i < 3 && !items.length && !buf.length &&
+          (/^#{1,3}\s/.test(line) || /[vV]?\d+\.\d+\.\d+\s*$/.test(line))) continue;
+      const m = line.match(/^(?:[-*+]|\d+[.)])\s+(.+)$/);
+      if (m) { flush(); items.push(m[1].trim()); continue; }
+      line = line.replace(/^#{1,6}\s+/, '').trim();
+      if (line) buf.push(line);
+    }
+    flush();
+    return items.slice(0, 24);
+  }
+
   function showBanner(info) {
     const banner = $('updateBanner');
     if (!banner) return;
-    const dismissed = sessionStorage.getItem('zxwb_dismiss_update') || '';
-    if (dismissed === info.latestVersion || !info.updateAvailable) {
+    const hidden = sessionStorage.getItem(HIDE_BANNER_KEY) || '';
+    if (hidden === info.latestVersion || !info.updateAvailable) {
       banner.classList.add('hidden');
       return;
     }
@@ -53,6 +92,33 @@
     const link = $('updateBannerLink');
     if (link) link.href = info.htmlUrl || '#';
     banner.classList.remove('hidden');
+    $('btnCheckUpdate')?.classList.add('has-update');
+  }
+
+  function closeVersionModal() {
+    $('versionModal')?.classList.add('hidden');
+  }
+
+  function showVersionModal(info, force) {
+    const modal = $('versionModal');
+    if (!modal || !info || !info.ok || !info.updateAvailable) return;
+    if (upd.active && (upd.phase === 'running' || upd.phase === 'restarting')) return;
+    if (!force && sessionStorage.getItem(DISMISS_KEY) === info.latestVersion) return;
+    $('versionModalSub').textContent = '工作台有新版本可用，建议更新以获得最新功能与修复';
+    const date = info.publishedAt ? String(info.publishedAt).slice(0, 10) : '';
+    const size = info.asset?.size ? fmtBytes(info.asset.size) : '';
+    $('versionBadges').innerHTML =
+      `<span class="version-badge">当前 v${escHtml(info.currentVersion)}</span>` +
+      `<span class="version-arrow">→</span>` +
+      `<span class="version-badge new">v${escHtml(info.latestVersion)}</span>` +
+      (date ? `<span class="version-badge muted">发布于 ${escHtml(date)}</span>` : '') +
+      (size ? `<span class="version-badge muted">安装包 ${escHtml(size)}</span>` : '') +
+      (!info.canApply ? `<span class="version-badge muted">需通过 run.bat 启动以启用自动更新</span>` : '');
+    const notes = parseReleaseNotes(info.releaseNotes);
+    $('versionNotes').innerHTML = notes.length
+      ? notes.map(n => `<li>${formatInline(n)}</li>`).join('')
+      : '<li>优化了功能体验并修复了已知问题，详情可查看 GitHub 更新说明</li>';
+    modal.classList.remove('hidden');
     $('btnCheckUpdate')?.classList.add('has-update');
   }
 
@@ -69,8 +135,8 @@
       if (info.ok) {
         sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), info }));
         showBanner(info);
+        showVersionModal(info, !!manual);
         if (manual && !info.updateAvailable) showToast(`当前已是最新版本 v${info.currentVersion}`, 'success');
-        if (manual && info.updateAvailable) showToast(`发现新版本 v${info.latestVersion}`);
       } else if (manual) {
         showToast('检查更新失败：' + (info.error || '无法连接 GitHub'), 'error');
       }
@@ -425,19 +491,7 @@
       showToast('请通过 run.bat 启动工作台后再使用自动更新', 'error');
       return;
     }
-    let ok = true;
-    if (typeof window.wbConfirm === 'function') {
-      ok = await window.wbConfirm({
-        title: '安装新版本',
-        subtitle: `v${info.currentVersion} → v${info.latestVersion}`,
-        body: '将自动下载安装包、替换程序文件并重启工作台。<br>你的账号配置、提示词模板和任务历史都会保留。',
-        okText: '立即更新'
-      });
-    } else {
-      ok = window.confirm(`确定更新到 v${info.latestVersion}？你的配置与历史记录会保留。`);
-    }
-    if (!ok) return;
-
+    closeVersionModal();
     upd.active = true;
     upd.phase = 'running';
     upd.oldVersion = info.currentVersion;
@@ -541,14 +595,24 @@
       checkUpdate(true);
     });
     $('btnUpdateNow')?.addEventListener('click', applyUpdate);
-    $('btnUpdateLater')?.addEventListener('click', () => {
-      if (updateInfo?.latestVersion) sessionStorage.setItem('zxwb_dismiss_update', updateInfo.latestVersion);
+    const dismissBanner = () => {
+      if (updateInfo?.latestVersion) sessionStorage.setItem(HIDE_BANNER_KEY, updateInfo.latestVersion);
       $('updateBanner')?.classList.add('hidden');
-    });
-    $('updateBannerLink')?.addEventListener('click', () => {
-      if (updateInfo?.latestVersion) sessionStorage.setItem('zxwb_dismiss_update', updateInfo.latestVersion);
-      $('updateBanner')?.classList.add('hidden');
-    });
+    };
+    $('btnUpdateLater')?.addEventListener('click', dismissBanner);
+    $('updateBannerLink')?.addEventListener('click', dismissBanner);
+    const laterVersionModal = () => {
+      if (updateInfo?.latestVersion) sessionStorage.setItem(DISMISS_KEY, updateInfo.latestVersion);
+      closeVersionModal();
+      // 稍后更新：本次会话不再弹窗，保留顶部横幅方便随时手动更新
+      if (updateInfo?.updateAvailable) {
+        $('updateBanner')?.classList.remove('hidden');
+        $('btnCheckUpdate')?.classList.add('has-update');
+      }
+    };
+    $('btnVersionNow')?.addEventListener('click', () => { closeVersionModal(); applyUpdate(); });
+    $('btnVersionLater')?.addEventListener('click', laterVersionModal);
+    $('btnVersionClose')?.addEventListener('click', laterVersionModal);
     bindOverlayEvents();
 
     let cached = null;
@@ -559,14 +623,15 @@
         if (Date.now() - c.at < CACHE_TTL) cached = c.info;
       }
     } catch {}
+    resumeIfUpdating();
     if (cached) {
       updateInfo = cached;
       setVersion(cached.currentVersion);
       showBanner(cached);
+      showVersionModal(cached, false);
     } else {
       setTimeout(() => checkUpdate(false), 1500);
     }
-    resumeIfUpdating();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -546,6 +546,32 @@
   </div>
 </div>
 
+<!-- 发现新版本弹窗（启动即提示，列出本次更新内容） -->
+<div class="modal-mask hidden" id="versionModal" role="dialog" aria-modal="true" aria-labelledby="versionModalTitle">
+  <div class="modal modal-update">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-icon" id="versionModalIcon">⬆</span>
+        <div>
+          <h3 id="versionModalTitle">发现新版本</h3>
+          <p class="modal-sub" id="versionModalSub"></p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnVersionClose" type="button" title="稍后更新">×</button>
+    </div>
+    <div class="modal-body version-modal-body">
+      <div class="version-badges" id="versionBadges"></div>
+      <div class="version-notes-title">本次更新内容</div>
+      <ul class="version-notes" id="versionNotes"></ul>
+      <p class="version-keep">点击「立即更新」将自动下载安装包、替换程序文件并重启工作台；你的账号配置、提示词模板和任务历史都会保留。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-soft" id="btnVersionLater" type="button">稍后更新</button>
+      <button class="btn btn-primary" id="btnVersionNow" type="button">立即更新</button>
+    </div>
+  </div>
+</div>
+
 <!-- 自动更新进度弹窗（可最小化到后台 / 下载阶段可取消） -->
 <div class="upd-mask hidden" id="updateOverlay" role="dialog" aria-modal="true" aria-labelledby="updTitle">
   <div class="upd-card">

@@ -1135,6 +1135,50 @@ textarea.mono, #txtTemplate { font-family: var(--font-mono); font-size: 12px; }
 .dark .update-banner { background: #2B261D; border-color: #4A3E2A; color: #E8C98A; }
 .dark .update-banner-link { color: #D8B77D; }
 
+/* 版本更新弹窗 */
+.modal-update { max-width: 540px; }
+.modal-update .modal-icon { background: var(--gold-icon-bg); color: var(--gold); font-style: normal; font-family: inherit; }
+.version-modal-body { padding-top: 14px; }
+.version-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.version-badge {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; background: var(--gold-badge-bg);
+  border: 1px solid var(--gold-border); color: var(--gold-deep-text);
+}
+.version-badge.new { background: var(--gold); border-color: var(--gold); color: #fff; }
+.version-badge.muted { background: var(--panel-sub-bg); border-color: var(--divider-warm); color: var(--muted); font-weight: 500; }
+.version-arrow { color: var(--gold); font-weight: 600; }
+.version-notes-title { font-size: 12px; font-weight: 600; color: var(--gold-deep-text); margin: 0 0 8px; }
+.version-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.version-notes li {
+  position: relative; padding: 8px 11px 8px 27px; border: 1px solid var(--divider-warm);
+  border-radius: 10px; background: var(--gold-highlight-bg);
+  font-size: 12.5px; line-height: 1.65; color: var(--fg-btn);
+}
+.version-notes li::before {
+  content: ''; position: absolute; left: 12px; top: 15px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--gold);
+}
+.version-notes li strong { color: var(--fg); font-weight: 600; }
+.version-notes li code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  padding: 1px 4px; border-radius: 4px; background: var(--gold-soft-bg);
+}
+.version-keep {
+  margin: 13px 0 0; padding-top: 10px; border-top: 1px dashed var(--divider-warm);
+  font-size: 11.5px; color: var(--muted); line-height: 1.6;
+}
+.modal-update .modal-foot { gap: 10px; }
+.modal-update .btn-primary { min-width: 118px; font-weight: 600; }
+.dark .version-badge { background: #332B1D; border-color: #6B5427; color: #E8C98A; }
+.dark .version-badge.new { background: var(--gold); border-color: var(--gold); color: #fff; }
+.dark .version-badge.muted { background: #252523; border-color: #3D382E; color: #a8a49c; }
+.dark .version-notes-title { color: #E8C98A; }
+.dark .version-notes li { background: #232320; border-color: #3D382E; color: #d0d0d0; }
+.dark .version-notes li strong { color: #f0f0f0; }
+.dark .version-keep { border-top-color: #3D382E; }
+.dark .version-notes li code { background: #332B1D; }
+
 /* 豆包 API Key 获取指引 */
 .vision-guide {
   margin-top: 10px; padding: 12px 14px; border: 1px solid var(--gold-border);

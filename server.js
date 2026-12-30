@@ -565,16 +565,21 @@ const server = http.createServer(async (req, res) => {
     // 静态资源
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
       const html = fs.readFileSync(path.join(PUBLIC, 'index.html'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(html);
+    }
+    if (req.method === 'GET' && p === '/favicon.ico') {
+      const file = path.join(PUBLIC, 'favicon.png');
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=3600' });
+      return res.end(fs.readFileSync(file));
     }
     if (req.method === 'GET' && p.startsWith('/static/')) {
       const name = path.basename(p);
       const file = path.join(PUBLIC, name);
       if (fs.existsSync(file) && fs.statSync(file).isFile()) {
         const ext = path.extname(file).toLowerCase();
-        const types = { '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-        res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+        const types = { '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+        res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
         return res.end(fs.readFileSync(file));
       }
       return send(res, 404, { ok: false, error: 'Not found' });

@@ -464,9 +464,12 @@ function updateCloneCapacity() {
   const overflow = Math.max(0, used - clone.imageLimit);
   const modeLabel = uiMode === 'first_last_frame' ? '首帧图生视频' : uiMode === 'm2v_image' ? '多图参考（仅图片）' : '多模态参考';
   $c('cloneCapacity').textContent = `图片 ${Math.min(used, clone.imageLimit)}/${clone.imageLimit}`;
-  $c('cloneAssetHint').textContent = uiMode === 'm2v_image'
-    ? `参考图片 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '')
-    : `参考视频 ×1 + 图 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '');
+  const assetHint = $c('cloneAssetHint');
+  if (assetHint) {
+    assetHint.textContent = uiMode === 'm2v_image'
+      ? `参考图片 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '')
+      : `参考视频 ×1 + 图 ${used}/${clone.imageLimit}` + (overflow ? ' · 超出自动截断' : '');
+  }
   const depthLabel = $c('cloneDepthUseLabel');
   if (depthLabel) depthLabel.textContent = '用深度参考';
 
@@ -571,7 +574,9 @@ async function cloneUploadAsset(kind, file) {
         updateCloneCapacity();
       };
       probe.src = r.localUrl;
-      $c('cloneDepthStatus').textContent = '可提取深度参考';
+      // 勾选了「深度视频作为动作参考」→ 自动用即梦深度捕捉提取，提取完成后提交才真正传深度视频
+      if ($c('chkCloneUseDepth').checked) cloneDepthExtract();
+      else renderCloneDepthStatus();
     } else {
       clone.images.push(r);
       clone.analysis = null;
@@ -606,17 +611,20 @@ async function cloneUploadImages(files) {
   toast(`已添加 ${ok} 张参考图片`, ok ? 'success' : 'error');
 }
 
-/* ---------- 深度/白膜视频提取 ---------- */
+/* ---------- 深度/白膜视频提取（直接调用即梦 CLI 的「深度捕捉」node depth-capture，非本地生成） ---------- */
+let cloneDepthSeq = 0; // 切换视频后让旧的提取结果失效
+
 function resetCloneDepth() {
   if (clone.depth.timer) { clearInterval(clone.depth.timer); clone.depth.timer = null; }
+  cloneDepthSeq++;
   clone.depth = { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null };
   $c('cloneDepthPanel').classList.add('hidden');
   $c('cloneDepthVideo').removeAttribute('src');
   $c('cloneDepthMeta').textContent = '';
-  $c('cloneDepthStatus').className = 'clone-depth-status';
   const btn = $c('btnCloneDepth');
   btn.disabled = !clone.video?.nodeId;
   btn.textContent = '提取深度视频';
+  renderCloneDepthStatus();
 }
 
 function cloneUseDepth() {
@@ -629,23 +637,50 @@ function cloneVideoRef() {
   return 'node:' + clone.video.nodeId;
 }
 
+/** 明确展示本次提交会传入哪个视频：深度视频（即梦深度捕捉产物）还是原视频 */
+function renderCloneDepthStatus() {
+  const st = $c('cloneDepthStatus');
+  if (!st || clone.depth.status === 'running') return;
+  const checked = !!$c('chkCloneUseDepth')?.checked;
+  if (cloneUseDepth()) {
+    st.className = 'clone-depth-status done';
+    st.textContent = '已用即梦深度捕捉生成 · 提交时传入：深度视频';
+  } else if (!checked) {
+    st.className = 'clone-depth-status';
+    st.textContent = '未勾选 · 提交时传入：原视频';
+  } else if (!clone.video?.nodeId) {
+    st.className = 'clone-depth-status';
+    st.textContent = '上传参考视频后自动用即梦深度捕捉提取';
+  } else if (clone.depth.status === 'error') {
+    st.className = 'clone-depth-status error';
+    st.textContent = '深度捕捉失败 · 提交时会传原视频，可点左侧重试';
+  } else {
+    st.className = 'clone-depth-status';
+    st.textContent = '点左侧或用即梦深度捕捉提取 · 未就绪前提交会传原视频';
+  }
+}
+
 async function cloneDepthExtract() {
   if (!clone.video?.nodeId) return toast('请先上传参考视频', 'error');
   if (clone.depth.status === 'running') return;
+  const forNode = clone.video.nodeId;
+  const seq = ++cloneDepthSeq;
   const btn = $c('btnCloneDepth');
   const st = $c('cloneDepthStatus');
   btn.disabled = true;
-  btn.textContent = '提取中…';
+  btn.textContent = '深度捕捉中…';
   st.className = 'clone-depth-status running';
-  st.textContent = '正在提取深度视频…';
+  st.textContent = '正在用即梦深度捕捉提取深度视频…';
   clone.depth.status = 'running';
   clone.depth.error = null;
   try {
+    // 即梦深度捕捉最长等待 3 分钟，前端超时必须大于它，否则会被 25 秒默认超时掐断
     const r = await post('/api/clone/depth', {
-      nodeId: clone.video.nodeId,
+      nodeId: forNode,
       projectId: state.projectId,
       resolution: state.config.featureClone?.depthResolution || '480p'
-    });
+    }, { timeoutMs: 220000 });
+    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return; // 已换视频，丢弃旧结果
     if (!r.ok) throw new Error(r.error || '深度提取失败');
     clone.depth.status = 'done';
     clone.depth.submitId = r.submitId || null;
@@ -654,26 +689,24 @@ async function cloneDepthExtract() {
     clone.depth.resolution = state.config.featureClone?.depthResolution || '480p';
     btn.disabled = false;
     btn.textContent = '重新提取深度';
-    st.className = 'clone-depth-status done';
     if (r.outputFile) {
-      st.textContent = `深度视频已生成`;
       $c('cloneDepthPanel').classList.remove('hidden');
       $c('cloneDepthVideo').src = r.outputFile;
       $c('cloneDepthMeta').textContent = `${esc(clone.depth.resolution)} · 深度参考`;
-    } else {
-      st.textContent = '深度视频已生成（本地预览不可用）';
     }
-    toast('深度视频已生成', 'success');
+    renderCloneDepthStatus();
+    toast('深度视频已生成（即梦深度捕捉）', 'success');
     if (clone.analysis) cloneGeneratePrompt().catch(() => {});
     scheduleCloneQuote(200);
   } catch (e) {
+    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return;
     clone.depth.status = 'error';
     clone.depth.error = e.message;
     btn.disabled = false;
     btn.textContent = '重新提取深度';
     st.className = 'clone-depth-status error';
-    st.textContent = '深度提取失败：' + e.message;
-    toast('深度提取失败：' + e.message, 'error');
+    st.textContent = '深度捕捉失败：' + e.message + ' · 提交会传原视频';
+    toast('深度捕捉失败：' + e.message, 'error');
   }
 }
 
@@ -883,6 +916,20 @@ async function submitClone(creditCeiling = null, submitId = null) {
   if (!prompt) return toast('请先分析素材生成提示词（可再手动修改）', 'error');
 
   const { model, mode, uiMode } = cloneSpecInfo();
+  // 明确告知：勾选了深度参考但深度视频未就绪时，避免「以为传了深度视频、其实传了原视频」
+  if (uiMode === 'm2v' && $c('chkCloneUseDepth').checked) {
+    if (clone.depth.status === 'running') {
+      return toast('深度视频还在用即梦深度捕捉提取中，请稍候再提交', 'error');
+    }
+    if (!clone.depth.nodeId) {
+      const go = await wbConfirm({
+        title: '深度视频还没准备好',
+        body: '现在提交会使用<b>原视频</b>作为动作参考。可以取消后先点「提取深度视频」（即梦深度捕捉）。',
+        okText: '仍用原视频提交'
+      });
+      if (!go) return;
+    }
+  }
   const payload = {
     feature: 'clone',
     mode,
@@ -1178,6 +1225,12 @@ function bindCloneEvents() {
 
   $c('btnCloneDepth').addEventListener('click', cloneDepthExtract);
   $c('chkCloneUseDepth').addEventListener('change', () => {
+    // 勾选时如果还没有深度视频，直接调即梦深度捕捉（已有视频且未提取过才自动跑）
+    if ($c('chkCloneUseDepth').checked && clone.video?.nodeId && !clone.depth.nodeId && clone.depth.status !== 'running') {
+      cloneDepthExtract();
+    } else {
+      renderCloneDepthStatus();
+    }
     if (clone.analysis) cloneGeneratePrompt().catch(() => {});
     scheduleCloneQuote(250);
   });

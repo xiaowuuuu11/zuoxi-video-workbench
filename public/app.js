@@ -17,7 +17,12 @@ const state = {
   pollTimer: null,
   pendingApproval: null,
   approvalSource: 'clone',
-  activeJobId: null
+  activeJobId: null,
+  historyFilter: 'all',
+  historyKeyword: '',
+  historyRange: 'all',
+  historyBatch: false,
+  historySelected: new Set()
 };
 
 /* ---------- 基础工具 ---------- */
@@ -237,44 +242,50 @@ function updateCostUI(page) {
   const val = $(page + 'CostValue'), badge = $(page + 'CostBadge'), sub = $(page + 'CostSub');
   if (!val || !st) return;
   const r = st.result;
+  // badge / sub 可能被精简掉（界面上不显示），这里统一做空值保护，避免影响账号同步等调用方
+  const setBadge = (text, cls) => {
+    if (!badge) return;
+    badge.className = 'cost-badge' + (cls ? ' ' + cls : '');
+    badge.textContent = text || '';
+  };
   val.classList.remove('loading', 'error');
-  badge.className = 'cost-badge';
-  sub.classList.remove('warn');
+  if (sub) sub.classList.remove('warn');
   let subText = '', warn = false;
 
   if (st.loading) {
     val.textContent = '…'; val.classList.add('loading');
-    badge.textContent = '报价中'; badge.classList.add('estimating');
+    setBadge('报价中', 'estimating');
     subText = '正在按当前模型与参数向即梦查询实时积分';
   } else if (r && r.ok) {
     if (r.credits != null) {
       val.textContent = r.credits;
-      badge.textContent = r.estimated ? '参考报价' : '实时报价';
-      if (r.estimated) badge.classList.add('estimating');
+      setBadge(r.estimated ? '参考报价' : '实时报价', r.estimated ? 'estimating' : '');
       const b = formatBalanceSub(r);
       subText = b.text; warn = b.warn;
     } else {
       val.textContent = '—';
-      badge.textContent = '提交时报价'; badge.classList.add('estimating');
+      setBadge('提交时报价', 'estimating');
       subText = r.note || '提交时由即梦实时报价';
     }
     if (r.adjustedRatio) subText += ` · 比例已自动调整为 ${r.adjustedRatio}`;
     if (r.adjustedResolution) subText += ` · 分辨率已自动调整为 ${r.adjustedResolution}`;
   } else if (r && r.vipRequired) {
     val.textContent = '需 VIP'; val.classList.add('error');
-    badge.textContent = '当前账号不可用'; badge.classList.add('error');
+    setBadge('当前账号不可用', 'error');
     subText = r.error || '所选模型或分辨率需要 VIP 会员'; warn = true;
   } else if (r && r.error) {
     val.textContent = '—'; val.classList.add('error');
-    badge.textContent = '报价失败'; badge.classList.add('error');
+    setBadge('报价失败', 'error');
     subText = r.error; warn = true;
   } else {
     val.textContent = '—';
-    badge.textContent = '';
+    setBadge('', '');
     subText = '上传素材并选择参数后自动报价';
   }
-  sub.textContent = subText;
-  sub.classList.toggle('warn', warn);
+  if (sub) {
+    sub.textContent = subText;
+    sub.classList.toggle('warn', warn);
+  }
 
   const btn = $('btnCloneSubmit');
   if (btn && !btn.disabled) {
@@ -379,7 +390,7 @@ async function loadJobs() {
   try {
     const r = await api('/api/jobs');
     state.jobs = r.jobs || [];
-    $('jobCount').textContent = state.jobs.length;
+    renderHistoryFilters();
     renderJobs();
     renderRail();
   } catch (e) { toast('历史加载失败：' + e.message, 'error'); }
@@ -391,24 +402,118 @@ function jobTitle(j) {
   return `${j.model || '任务'} · ${modeLabel || ''}`;
 }
 
+/* ---------- 历史记录：左侧「视图」筛选 + 卡片网格（排布参照左西视觉工作台） ---------- */
+/**
+ * 左侧「视图」筛选项。
+ * 后续新增视频功能时，只需在这里追加一项（key 与任务记录的 feature 对应），
+ * 页面筛选、标题与卡片会自动跟上，无需改动其它逻辑。
+ */
+const HISTORY_FILTERS = [
+  {
+    key: 'all', label: '全部', features: null,
+    icon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>'
+  },
+  {
+    key: 'clone', label: '爆款视频复刻', features: ['clone', 'depth'],
+    icon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="M16.5 10.5l5-2.5v8l-5-2.5z"/></svg>'
+  }
+];
+
+function historyFilterDef(key) {
+  return HISTORY_FILTERS.find(f => f.key === key) || HISTORY_FILTERS[0];
+}
+
+function renderHistoryFilters() {
+  const box = $('historyFilterList');
+  if (!box) return;
+  box.innerHTML = HISTORY_FILTERS.map(f => `
+    <button class="filter-item${state.historyFilter === f.key ? ' active' : ''}" type="button" data-hfilter="${esc(f.key)}">
+      <span class="filter-ico">${f.icon}</span><span class="filter-name">${esc(f.label)}</span>
+    </button>`).join('');
+}
+
+function historyJobs() {
+  const def = historyFilterDef(state.historyFilter);
+  const kw = (state.historyKeyword || '').trim().toLowerCase();
+  const now = Date.now();
+  const range = state.historyRange;
+  return (state.jobs || []).filter(j => {
+    if (def.features && !def.features.includes(j.feature)) return false;
+    if (kw) {
+      const hay = [j.id, j.model, j.mode, j.status, j.error, jobTitle(j)]
+        .map(x => String(x == null ? '' : x)).join(' ').toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    if (range && range !== 'all') {
+      const ts = Date.parse(j.createdAt || '') || 0;
+      if (!ts) return false;
+      if (range === 'today') {
+        if (new Date(ts).toDateString() !== new Date(now).toDateString()) return false;
+      } else if (now - ts > Number(range) * 86400000) return false;
+    }
+    return true;
+  });
+}
+
 function renderJobs() {
   const box = $('jobsList');
-  if (!state.jobs.length) { box.innerHTML = '<div class="empty">暂无任务记录</div>'; return; }
-  box.innerHTML = state.jobs.map(j => {
-    const statusText = jobStatusText(j.status);
-    return `<div class="job-row">
-      ${j.outputFile ? `<video class="job-video" src="${esc(j.outputFile)}" muted playsinline preload="metadata"></video>` : '<div class="job-thumb"><span>—</span></div>'}
-      <div class="job-main">
-        <div class="job-title">${esc(jobTitle(j))} <span class="status-pill ${esc(j.status)}">${esc(statusText)}</span></div>
-        <div class="job-meta">${esc(fmtTime(j.createdAt))} · ${j.duration ? esc(j.duration + '秒 ' + (j.ratio || '')) : '时长随原片'} · ${esc(j.resolution || '')}${j.error ? ' · 错误：' + esc(j.error) : ''}</div>
-      </div>
-      <div class="job-actions">
+  if (!box) return;
+  const list = historyJobs();
+  const label = $('historyFilterLabel');
+  if (label) label.textContent = historyFilterDef(state.historyFilter).label;
+  renderHistoryBatchBar(list);
+  if (!list.length) {
+    box.innerHTML = `<div class="empty">${(state.historyKeyword || '').trim() ? '没有匹配的记录' : '该模块暂无历史记录'}</div>`;
+    return;
+  }
+  box.innerHTML = list.map(historyCardHtml).join('');
+}
+
+function historyCardHtml(j) {
+  const statusText = jobStatusText(j.status);
+  const cover = j.outputFile
+    ? `<video class="hist-cover-media" src="${esc(j.outputFile)}" muted playsinline preload="metadata" controls></video>`
+    : `<div class="hist-cover-empty">${j.status === 'failed'
+      ? '生成失败'
+      : (j.status === 'submitted' ? '<i class="mini-spin"></i>生成中' : '暂无预览')}</div>`;
+  const meta = [
+    j.duration ? j.duration + ' 秒' : '时长随原片',
+    j.ratio || '',
+    j.resolution || ''
+  ].filter(Boolean).join(' · ');
+  return `<article class="hist-card" data-id="${esc(j.id)}">
+    <div class="hist-cover">
+      ${cover}
+      <span class="status-pill ${esc(j.status || '')}">${esc(statusText)}</span>
+      ${state.historyBatch ? `<label class="hist-check"><input type="checkbox" data-pick="${esc(j.id)}"${state.historySelected.has(j.id) ? ' checked' : ''} /></label>` : ''}
+    </div>
+    <div class="hist-body">
+      <div class="hist-title">${esc(jobTitle(j))}</div>
+      <div class="hist-meta">时间：${esc(fmtTime(j.createdAt))}</div>
+      <div class="hist-meta">${esc(meta)}</div>
+      ${j.error ? `<div class="hist-meta hist-err" title="${esc(j.error)}">${esc(j.error)}</div>` : ''}
+      <div class="hist-acts">
         ${j.outputFile ? `<a class="btn btn-soft btn-sm" href="${esc(j.outputFile)}" download>下载</a>` : ''}
-        ${j.status === 'submitted' ? `<button class="btn btn-soft btn-sm" data-refresh="${esc(j.submitId)}">查状态</button>` : ''}
-        <button class="btn btn-danger-soft btn-sm" data-del="${esc(j.id)}">删除</button>
+        ${j.status === 'submitted' ? `<button class="btn btn-soft btn-sm" type="button" data-refresh="${esc(j.submitId)}">查状态</button>` : ''}
+        <button class="btn btn-soft btn-sm" type="button" data-reuse="${esc(j.id)}">复用参数</button>
+        <button class="btn btn-danger-soft btn-sm" type="button" data-del="${esc(j.id)}">删除</button>
       </div>
-    </div>`;
-  }).join('');
+    </div>
+  </article>`;
+}
+
+function renderHistoryBatchBar(list) {
+  const bar = $('historyBatchBar');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !state.historyBatch);
+  const cnt = $('historyBatchCount');
+  if (cnt) cnt.textContent = `已选 ${state.historySelected.size}/${list.length}`;
+  const all = $('btnHistorySelectAll');
+  if (all) all.textContent = list.length && state.historySelected.size >= list.length ? '取消全选' : '全选';
+  ['btnHistoryDownload', 'btnHistoryDelete'].forEach(id => {
+    const b = $(id);
+    if (b) b.disabled = !state.historySelected.size;
+  });
 }
 
 function renderRail() {
@@ -698,19 +803,91 @@ function bindEvents() {
   bindTemplateEvents();
 
   $('btnRefreshJobs').addEventListener('click', loadJobs);
+  // 历史记录：视图筛选 / 搜索 / 时间范围 / 批量操作
+  $('historyFilterList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hfilter]');
+    if (!b) return;
+    state.historyFilter = b.dataset.hfilter;
+    state.historySelected.clear();
+    renderHistoryFilters();
+    renderJobs();
+  });
+  $('historySearch').addEventListener('input', (e) => {
+    state.historyKeyword = e.target.value;
+    state.historySelected.clear();
+    renderJobs();
+  });
+  $('historyRange').addEventListener('change', (e) => {
+    state.historyRange = e.target.value;
+    state.historySelected.clear();
+    renderJobs();
+  });
+  $('btnHistoryBatch').addEventListener('click', () => {
+    state.historyBatch = !state.historyBatch;
+    state.historySelected.clear();
+    renderJobs();
+  });
+  $('btnHistoryBatchCancel').addEventListener('click', () => {
+    state.historyBatch = false;
+    state.historySelected.clear();
+    renderJobs();
+  });
+  $('btnHistorySelectAll').addEventListener('click', () => {
+    const list = historyJobs();
+    const all = list.length && state.historySelected.size >= list.length;
+    state.historySelected = all ? new Set() : new Set(list.map(j => j.id));
+    renderJobs();
+  });
+  $('btnHistoryDownload').addEventListener('click', () => {
+    const picked = historyJobs().filter(j => state.historySelected.has(j.id) && j.outputFile);
+    if (!picked.length) return toast('选中的记录没有可下载的视频', 'error');
+    picked.forEach((j, i) => setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = j.outputFile;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, i * 400));
+  });
+  $('btnHistoryDelete').addEventListener('click', async () => {
+    const ids = [...state.historySelected];
+    if (!ids.length) return;
+    const ok = await wbConfirm({ title: `删除选中的 ${ids.length} 条记录？`, body: '仅从本机任务历史中移除这些记录。', okText: '删除', danger: true });
+    if (!ok) return;
+    for (const id of ids) await post('/api/jobs/delete', { id });
+    state.historySelected.clear();
+    loadJobs();
+  });
+  $('jobsList').addEventListener('change', (e) => {
+    const pick = e.target.closest('[data-pick]');
+    if (!pick) return;
+    if (pick.checked) state.historySelected.add(pick.dataset.pick);
+    else state.historySelected.delete(pick.dataset.pick);
+    renderJobs();
+  });
   $('jobsList').addEventListener('click', async (e) => {
     const delBtn = e.target.closest('[data-del]');
     const refreshBtn = e.target.closest('[data-refresh]');
+    const reuseBtn = e.target.closest('[data-reuse]');
     if (delBtn) {
       const ok = await wbConfirm({ title: '删除这条任务记录？', body: '仅从本机任务历史中移除该条记录。', okText: '删除', danger: true });
       if (!ok) return;
       await post('/api/jobs/delete', { id: delBtn.dataset.del });
+      state.historySelected.delete(delBtn.dataset.del);
       loadJobs();
     } else if (refreshBtn) {
       toast('正在查询状态…');
       const r = await post('/api/jobs/status', { submitId: refreshBtn.dataset.refresh });
       if (r.done || r.failed) toast(r.done ? '生成完成' : '生成失败', r.done ? 'success' : 'error');
       loadJobs();
+    } else if (reuseBtn) {
+      const j = state.jobs.find(x => x.id === reuseBtn.dataset.reuse);
+      if (!j) return;
+      if (j.feature === 'depth') return toast('深度提取记录不支持复用参数', 'error');
+      switchView('clone');
+      if (window.restoreCloneJob) window.restoreCloneJob(j);
+      if (window.showCloneResult) window.showCloneResult(j);
     }
   });
   $('railList').addEventListener('click', (e) => {

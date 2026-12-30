@@ -56,9 +56,31 @@
       .replace(/`([^`]+)`/g, '<code>$1</code>');
   }
 
-  // 将 GitHub Release 正文解析为「本次更新内容」条目
+  // 后端 / 内部改动特征，不出现在用户界面
+  const INTERNAL_RE = /(后端|服务端|server\.js|接口|\bAPI\b|数据库|重构|性能|依赖|缓存|打包|部署|脚本|日志|进程|checksum|SHA256|内部实现|代码结构|单元测试|^(fix|chore|refactor|build|ci)[(:])/i;
+  const USER_VISIBLE_RE = /(界面|页面|弹窗|按钮|模板|模型|提示词|上传|下载|预览|快捷方式|自动更新|报价|功能|体验|参数|模式)/;
+
+  // 将 Release 正文解析为「功能更新」条目，屏蔽后端 / 内部改动
   function parseReleaseNotes(raw) {
     const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+    // 若发版说明按「功能更新 / 内部优化」分区，只取功能更新区块
+    let section = null;
+    const featureLines = [];
+    for (const line of lines) {
+      const t = line.trim();
+      const h = t.match(/^#{1,6}\s*(.+)$/);
+      const bracket = t.match(/^[【\[]\s*(.+?)\s*[】\]]\s*$/);
+      const title = h ? h[1].trim() : bracket ? bracket[1].trim() : null;
+      if (title) {
+        if (/功能更新|新增功能|用户功能|新功能/.test(title)) { section = 'features'; continue; }
+        if (/内部|后端|技术|优化|修复|改动|变更|其他/.test(title)) { section = 'other'; continue; }
+        continue; // 首行版本标题等
+      }
+      if (section === 'features') featureLines.push(line);
+    }
+
+    const hasFeatureSection = featureLines.length > 0;
+    const srcLines = hasFeatureSection ? featureLines : lines;
     const items = [];
     let buf = [];
     const flush = () => {
@@ -66,10 +88,10 @@
       if (t) items.push(t);
       buf = [];
     };
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i].trim();
+    for (let i = 0; i < srcLines.length; i++) {
+      let line = srcLines[i].trim();
       if (!line) { flush(); continue; }
-      if (i < 3 && !items.length && !buf.length &&
+      if (!hasFeatureSection && i < 3 && !items.length && !buf.length &&
           (/^#{1,3}\s/.test(line) || /[vV]?\d+\.\d+\.\d+\s*$/.test(line))) continue;
       const m = line.match(/^(?:[-*+]|\d+[.)])\s+(.+)$/);
       if (m) { flush(); items.push(m[1].trim()); continue; }
@@ -77,7 +99,8 @@
       if (line) buf.push(line);
     }
     flush();
-    return items.slice(0, 24);
+    const filtered = hasFeatureSection ? items : items.filter(n => !(INTERNAL_RE.test(n) && !USER_VISIBLE_RE.test(n)));
+    return filtered.slice(0, 24);
   }
 
   function showBanner(info) {

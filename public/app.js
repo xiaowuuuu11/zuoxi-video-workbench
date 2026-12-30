@@ -136,7 +136,7 @@ async function init() {
   await Promise.all([loadConfig(), loadModels(), loadAccount(), loadCanvas(), loadTemplate(), loadJobs()]);
   if (window.initClone) window.initClone();
   const initial = (location.hash || '').replace('#', '');
-  const valid = ['clone', 'history', 'template', 'account'];
+  const valid = ['clone', 'history', 'usage', 'template', 'account'];
   switchView(valid.includes(initial) ? initial : 'clone');
 }
 
@@ -408,6 +408,7 @@ async function loadJobs() {
     renderHistoryFilters();
     renderJobs();
     renderRail();
+    if (window.renderUsage) window.renderUsage();
   } catch (e) { toast('历史加载失败：' + e.message, 'error'); }
 }
 
@@ -798,6 +799,7 @@ function switchView(view) {
   $('sidebar').classList.remove('open');
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   if (view === 'history') loadJobs();
+  if (view === 'usage') loadJobs();
   if (view === 'account') { loadAccount(); loadCanvas(); }
   if (view === 'template') loadTemplate();
 }

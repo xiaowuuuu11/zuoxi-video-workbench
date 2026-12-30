@@ -640,6 +640,24 @@ function extractQuote(r) {
   };
 }
 
+// 从即梦返回数据中提取本次消耗积分（优先真实扣费，其次授权上限）
+function extractCreditsFromData(d) {
+  if (!d || typeof d !== 'object') return null;
+  const items = Array.isArray(d.items) ? d.items : [];
+  const cands = [
+    d.actualCredits, d.consumedCredits, d.credits,
+    d.usage?.actualCredits, d.usage?.credits, d.usage?.totalCredits,
+    items[0]?.actualCredits, items[0]?.authorizedCredits, items[0]?.credits,
+    d.totalMaxCredits, d.authorizedCredits,
+    d.data?.totalMaxCredits, d.data?.items?.[0]?.authorizedCredits
+  ];
+  for (const c of cands) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   const p = url.pathname;
@@ -1331,6 +1349,7 @@ const server = http.createServer(async (req, res) => {
       const job = {
         id: sid, createdAt: new Date().toISOString(), projectId, feature: 'depth', mode: 'depth', model: 'depth-capture',
         ratio: null, duration: null, resolution, prompt: '', refs: [], sourceNodeId: nodeId, depthNodeId,
+        credits: credits || 0, creditsEstimated: false, creditCeiling: null, account: body.accountName || null,
         submitId: sid, status: failed ? 'failed' : 'done', outputFile, error: failed ? (item.error || data.error || '深度提取失败') : null
       };
       const jobs = getJobs();
@@ -1453,6 +1472,8 @@ const server = http.createServer(async (req, res) => {
       const quote = extractQuote(r);
       const approvalNeeded = isApprovalNeeded(r);
       const sid = extractSubmission(r) || submitId;
+      const creditsEstimate = extractCreditsFromData(r.json?.data)
+        ?? (quote?.credits != null && Number(quote.credits) >= 0 ? Number(quote.credits) : (creditCeiling != null ? creditCeiling : null));
 
       const job = {
         id: sid,
@@ -1476,7 +1497,11 @@ const server = http.createServer(async (req, res) => {
         submitId: sid,
         status: approvalNeeded ? 'needs_approval' : (r.json?.ok === false ? 'failed' : 'submitted'),
         quote: approvalNeeded ? quote : null,
-        error: r.json?.ok === false ? cleanErr(r) : null
+        credits: creditsEstimate,
+        creditsEstimated: creditsEstimate != null,
+        creditCeiling: creditCeiling != null ? creditCeiling : (quote?.minimumCreditCeiling ?? null),
+        account: body.accountName || null,
+        error: r.json?.ok === false ? friendlyErrorText(cleanErr(r)) : null
       };
       const jobs = getJobs();
       jobs.unshift(job);
@@ -1586,7 +1611,12 @@ const server = http.createServer(async (req, res) => {
       if (job) {
         job.status = succeeded ? 'done' : failed ? 'failed' : (job.status === 'needs_approval' ? 'needs_approval' : 'submitted');
         if (downloaded) job.outputFile = downloaded;
-        if (failed) job.error = d.error || d.errorMessage || '生成失败';
+        if (failed) job.error = friendlyErrorText(d.error || d.errorMessage || '生成失败');
+        const actualCredits = extractCreditsFromData(d);
+        if (actualCredits != null) {
+          job.credits = actualCredits;
+          job.creditsEstimated = false;
+        }
         job.updatedAt = new Date().toISOString();
         setJobs(jobs);
       }

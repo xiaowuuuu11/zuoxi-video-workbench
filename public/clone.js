@@ -695,7 +695,8 @@ async function cloneDepthExtract() {
     const r = await post('/api/clone/depth', {
       nodeId: forNode,
       projectId: state.projectId,
-      resolution: state.config.featureClone?.depthResolution || '480p'
+      resolution: state.config.featureClone?.depthResolution || '480p',
+      accountName: state.account?.displayName || null
     }, { timeoutMs: 220000 });
     if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return; // 已换视频，丢弃旧结果
     if (!r.ok) throw new Error(r.error || '深度提取失败');
@@ -975,6 +976,7 @@ async function submitClone(creditCeiling = null, submitId = null) {
     useDepth: uiMode === 'm2v' && cloneUseDepth(),
     projectId: state.projectId,
     creditCeiling: creditCeiling != null && creditCeiling !== '' ? Number(creditCeiling) : null,
+    accountName: state.account?.displayName || null,
     submitId: submitId || null
   };
 

@@ -81,6 +81,10 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <span class="nav-label">历史记录</span>
           </button>
+          <button class="nav-item" data-view="usage" title="消耗记录">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h11l3 3v15H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+            <span class="nav-label">消耗记录</span>
+          </button>
         </div>
         <div class="nav-group">
           <div class="nav-group-label">设置</div>
@@ -389,6 +393,11 @@
         </div>
       </section>
 
+      <!-- 消耗记录（参照左西视觉工作台） -->
+      <section class="view hidden" id="view-usage">
+        <div class="usage-page" id="usagePage"></div>
+      </section>
+
       <!-- 提示词模板 -->
       <section class="view hidden" id="view-template">
         <div class="page-head">
@@ -615,6 +624,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 <script src="/static/app.js"></script>
 <script src="/static/clone.js"></script>
+<script src="/static/usage.js"></script>
 <script src="/static/update.js"></script>
 </body>
 </html>

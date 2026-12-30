@@ -1266,3 +1266,21 @@ textarea.mono, #txtTemplate { font-family: var(--font-mono); font-size: 12px; }
 .dark .upload-slot-video .upload-box:hover { border-color: #dcb26b; }
 .dark .upload-slot-images .upload-box:hover { border-color: #8CB8F0; }
 .msel-empty .btn { margin-top: 10px; }
+
+/* 模板页精简折叠区与紧凑列表 */
+.tpl-layout { grid-template-columns: 240px minmax(0, 1fr); }
+.tpl-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tpl-name-field { margin-bottom: 12px; }
+.tpl-body-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tpl-vars-fold { position: relative; }
+.tpl-vars-fold summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
+.tpl-vars-fold summary::-webkit-details-marker, .tpl-preview-fold summary::-webkit-details-marker { display: none; }
+.tpl-vars-fold[open] .tpl-vars {
+  position: absolute; right: 0; top: 24px; width: min(560px, 80vw); z-index: 30;
+  margin: 0; background: var(--card, #fff); box-shadow: 0 10px 28px rgba(0,0,0,.12);
+}
+.tpl-editor { min-height: 380px; }
+.tpl-preview-fold { margin-top: 14px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.tpl-preview-fold summary { cursor: pointer; display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--fg); list-style: none; }
+.tpl-preview-body { margin-top: 10px; }
+.tpl-preview-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }

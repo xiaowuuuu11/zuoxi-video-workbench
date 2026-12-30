@@ -217,42 +217,6 @@ function buildClonePrompt({ analysis, brief, ratio, duration, model, template, m
     return o;
   };
 
-  // 精简版：适配提示词上限较小的模型（如 Seedance 1.0 Fast 首尾帧 2000 字、T2V 2000 字）
-  const compact = mode === 'first_last_frame' || mode === 't2v' || (promptMax && promptMax <= 3000);
-  if (compact) {
-    // 若所选模板本身就是紧凑结构（含 {{动作镜头表}} 等标记），优先按模板渲染
-    if (tpl && /\{\{(动作镜头表|素材职责|用户要求|深度说明)\}\}/.test(tpl)) {
-      const outT = applyAll(tpl, extraReplacements).trim();
-      return { prompt: outT, subject, scene, style, types, rolePlan, tone, compact: true, fromTemplate: true };
-    }
-    const cShotLines = shots.slice(0, shotBudget).map(s => {
-      const rng = `${fmtSec(s.start || 0)}-${fmtSec(s.end || 0)}秒`;
-      return `- ${rng}：${clip(s.action || '动作对齐参考视频', 110)}${s.camera ? '（镜头：' + clip(s.camera, 40) + '）' : ''}`;
-    });
-    const out = [
-      '【爆款视频复刻】将参考视频中的人物与穿搭替换为目标人物与服装，镜头结构、动作节奏、运镜与转场保持不变，输出正常彩色实拍视频。',
-      '',
-      '【素材职责】',
-      `- 动作参考：${depthNote}。${videoSummary ? `参考视频内容：${clip(String(videoSummary).replace(/[。.]+$/, ''), 120)}。` : ''}${videoInfo.duration ? `参考视频约 ${videoInfo.duration} 秒，` : ''}画幅 ${ratioText}。`,
-      `- 人物与服装：${planDesc}。${clip(assetText, 420)}。`,
-      `- 画面风格：${style}。`,
-      '',
-      briefText ? `【用户要求】${clip(briefText, 160)}` : '',
-      '',
-      shotLines.length ? '【动作与镜头】' : '',
-      shotLines.length
-        ? (cShotLines.join('\n') + (shots.length > cShotLines.length ? `\n- 其余镜头按参考视频节奏延续，共约 ${dur} 秒。` : ''))
-        : `- 全程对齐参考视频的动作、姿态、走位与镜头运动，共约 ${dur} 秒。`,
-      '',
-      '【关键约束】',
-      '1. 人物五官、发型、体型与参考素材一致；服装款式、颜色、材质与参考素材一致，跨镜头不变化。',
-      '2. 动作、姿态、走位与镜头运动逐段对齐参考视频，不新增参考视频之外的大幅动作。',
-      '3. 不保留参考视频原人物的面部与服装特征；不出现深度图的灰度画面。',
-      `4. 画幅 ${ratioText}，时长约 ${dur} 秒，画面清晰、光线自然、人体结构正确。`,
-    ].filter(Boolean).join('\n');
-    return { prompt: out, subject, scene, style, types, rolePlan, tone, compact: true };
-  }
-
   const replacements = {
     '{{画幅}}': `${ratioText}竖屏`,
     '{{分辨率}}': '1080P',
@@ -276,35 +240,118 @@ function buildClonePrompt({ analysis, brief, ratio, duration, model, template, m
   };
 
   const allReplacements = { ...replacements, ...extraReplacements };
-  let out = '';
-  if (tpl.trim()) out = applyAll(tpl, allReplacements);
-  if (out && tpl.includes('全局视听DNA')) {
-    const segMatch = out.match(/\{\{起止时间\}\}｜真实镜头\/控制变化[\s\S]*?(?=\n【结束交接状态】)/);
-    if (segMatch) {
-      const segRaw = segMatch[0];
-      const blocks = [];
-      const segCount = Math.min(Math.max(1, Math.round(dur)), 15);
-      const span = dur / segCount;
-      for (let i = 0; i < segCount; i++) {
-        const a = (i * span).toFixed(1).replace(/\.0$/, '');
-        const b = ((i + 1) * span).toFixed(1).replace(/\.0$/, '');
-        const shot = shots.length ? shots[Math.min(shots.length - 1, Math.floor(i * shots.length / segCount))] : null;
-        const actionText = shot?.action
-          ? `${clip(shot.action, 140)}${shot.transition && shot.transition !== '无' ? '，结尾' + clip(shot.transition, 40) : ''}`
-          : `复刻参考视频同时间点的动作与表演${briefText ? '；重点体现：' + clip(briefText, 60) : ''}`;
-        const cameraText = shot?.camera ? clip(shot.camera, 60) : '对齐参考视频同时间点机位、构图、焦段、景深与运镜';
-        blocks.push(segRaw
-          .replace(/\{\{起止时间\}\}/g, `${a}-${b}秒`)
-          .replace(/\{\{本段穿搭\/动作\/姿态\/表情\/前景触发动作\/切向的下一画面\}\}/g, `${planDesc}；${actionText}`)
-          .replace(/\{\{机位、构图、焦段、景深、运镜\}\}/g, cameraText)
-          .replace(/\{\{材质、光影、色彩与氛围细节\}\}/g, `${style}，面料材质按参考素材细节还原`)
-          .replace(/\{\{BGM推进与转场音效\}\}/g, '与参考视频同时间点BGM与转场音效同步'));
+
+  // 模板渲染（支持 DNA 按时间分镜展开）。fieldClip/actionClip 等用于在字符上限内自适应压缩，模板结构保持不变
+  const renderTemplateWith = (opt = {}) => {
+    if (!String(tpl || '').trim()) return '';
+    const fc = opt.fieldClip || 0;
+    const fit = (t) => (fc ? clip(t, fc) : String(t == null ? '' : t));
+    const map = {};
+    for (const [k, v] of Object.entries(allReplacements)) map[k] = fit(v);
+    let o = applyAll(tpl, map);
+    if (o && tpl.includes('全局视听DNA')) {
+      const segMatch = o.match(/\{\{起止时间\}\}｜真实镜头\/控制变化[\s\S]*?(?=\n【结束交接状态】)/);
+      if (segMatch) {
+        const segRaw = segMatch[0];
+        const maxBlocks = opt.maxBlocks || Math.min(Math.max(1, Math.round(dur)), 15);
+        const spans = [];
+        if (shots.length) {
+          const use = shots.slice(0, maxBlocks);
+          use.forEach((s, i) => {
+            const a = Math.round(Number(s.start || 0) * 10) / 10;
+            const b = Math.round(Number(s.end || 0) * 10) / 10;
+            spans.push({ a, b: b > a ? b : a + 1, shot: s });
+          });
+          if (spans.length) spans[spans.length - 1].b = Math.max(spans[spans.length - 1].b, dur);
+        } else {
+          const span = dur / maxBlocks;
+          for (let i = 0; i < maxBlocks; i++) spans.push({ a: i * span, b: (i + 1) * span, shot: null });
+        }
+        const fmt = (n) => String(Math.round(Number(n) * 10) / 10);
+        const actionClip = opt.actionClip || 140;
+        const cameraClip = opt.cameraClip || 60;
+        const blocks = spans.map(({ a, b, shot }) => {
+          const actionText = shot?.action
+            ? `${clip(shot.action, actionClip)}${shot.transition && shot.transition !== '无' ? '，结尾' + clip(shot.transition, opt.transClip || 40) : ''}`
+            : `复刻参考视频同时间点的动作与表演${briefText ? '；重点体现：' + clip(briefText, 60) : ''}`;
+          const cameraText = shot?.camera ? clip(shot.camera, cameraClip) : '对齐参考视频同时间点机位、构图、焦段、景深与运镜';
+          return segRaw
+            .replace(/\{\{起止时间\}\}/g, `${fmt(a)}-${fmt(b)}秒`)
+            .replace(/\{\{本段穿搭\/动作\/姿态\/表情\/前景触发动作\/切向的下一画面\}\}/g, `${fc ? clip(planDesc, fc) : planDesc}；${actionText}`)
+            .replace(/\{\{机位、构图、焦段、景深、运镜\}\}/g, cameraText)
+            .replace(/\{\{材质、光影、色彩与氛围细节\}\}/g, `${fc ? clip(style, fc) : style}，面料材质按参考素材细节还原`)
+            .replace(/\{\{BGM推进与转场音效\}\}/g, '与参考视频同时间点BGM与转场音效同步');
+        });
+        o = o.replace(segRaw, blocks.join('\n\n'));
+        // 去掉模板里写给作者看的重复说明行
+        o = o.replace(/\n\s*（按时间段重复上述「真实镜头\/控制变化」块[^\n]*）\s*\n/g, '\n');
       }
-      out = out.replace(segRaw, blocks.join('\n\n'));
-      // 去掉模板里写给作者看的重复说明行
-      out = out.replace(/\n\s*（按时间段重复上述「真实镜头\/控制变化」块[^\n]*）\s*\n/g, '\n');
+      o = o.trim();
     }
-    out = out.trim();
+    return o;
+  };
+
+  // 精简模式（首帧图生视频 / T2V / 小上限模型）：优先按已选模板（如「深度捕捉文案」）输出；
+  // 超出字符上限时逐级压缩字段与分镜数量，仍保持模板结构，实在放不下才退回内置紧凑格式
+  const compact = mode === 'first_last_frame' || mode === 't2v' || (promptMax && promptMax <= 3000);
+  const limit = Number(promptMax) || 0;
+  const target = limit ? Math.floor(limit * 0.97) : 0;
+  let out = '';
+  let fromTemplate = false;
+
+  // 所选模板本身是紧凑结构（含 {{动作镜头表}} 等标记）→ 直接按模板渲染
+  if (compact && tpl && /\{\{(动作镜头表|素材职责|用户要求|深度说明)\}\}/.test(tpl)) {
+    const outT = applyAll(tpl, extraReplacements).trim();
+    return { prompt: outT, subject, scene, style, types, rolePlan, tone, compact: true, fromTemplate: true };
+  }
+
+  if (tpl && tpl.trim()) {
+    const levels = compact
+      ? [
+          { fieldClip: 0 },
+          { fieldClip: 260, actionClip: 95, cameraClip: 42, maxBlocks: 5 },
+          { fieldClip: 190, actionClip: 72, cameraClip: 30, maxBlocks: 4 },
+          { fieldClip: 130, actionClip: 55, cameraClip: 24, maxBlocks: 3 },
+          { fieldClip: 85, actionClip: 38, cameraClip: 16, maxBlocks: 2 },
+          { fieldClip: 55, actionClip: 24, cameraClip: 10, maxBlocks: 1 },
+        ]
+      : [{ fieldClip: 0 }];
+    for (const lv of levels) {
+      const r = renderTemplateWith(lv);
+      if (!r) continue;
+      out = r;
+      fromTemplate = true;
+      if (!limit || r.length <= target) break;
+    }
+  }
+
+  if (compact && (!out || (limit && out.length > target))) {
+    const cShotLines = shots.slice(0, shotBudget).map(s => {
+      const rng = `${fmtSec(s.start || 0)}-${fmtSec(s.end || 0)}秒`;
+      return `- ${rng}：${clip(s.action || '动作对齐参考视频', 110)}${s.camera ? '（镜头：' + clip(s.camera, 40) + '）' : ''}`;
+    });
+    const compactOut = [
+      '【爆款视频复刻】将参考视频中的人物与穿搭替换为目标人物与服装，镜头结构、动作节奏、运镜与转场保持不变，输出正常彩色实拍视频。',
+      '',
+      '【素材职责】',
+      `- 动作参考：${depthNote}。${videoSummary ? `参考视频内容：${clip(String(videoSummary).replace(/[。.]+$/, ''), 120)}。` : ''}${videoInfo.duration ? `参考视频约 ${videoInfo.duration} 秒，` : ''}画幅 ${ratioText}。`,
+      `- 人物与服装：${planDesc}。${clip(assetText, 420)}。`,
+      `- 画面风格：${style}。`,
+      '',
+      briefText ? `【用户要求】${clip(briefText, 160)}` : '',
+      '',
+      shotLines.length ? '【动作与镜头】' : '',
+      shotLines.length
+        ? (cShotLines.join('\n') + (shots.length > cShotLines.length ? `\n- 其余镜头按参考视频节奏延续，共约 ${dur} 秒。` : ''))
+        : `- 全程对齐参考视频的动作、姿态、走位与镜头运动，共约 ${dur} 秒。`,
+      '',
+      '【关键约束】',
+      '1. 人物五官、发型、体型与参考素材一致；服装款式、颜色、材质与参考素材一致，跨镜头不变化。',
+      '2. 动作、姿态、走位与镜头运动逐段对齐参考视频，不新增参考视频之外的大幅动作。',
+      '3. 不保留参考视频原人物的面部与服装特征；不出现深度图的灰度画面。',
+      `4. 画幅 ${ratioText}，时长约 ${dur} 秒，画面清晰、光线自然、人体结构正确。`,
+    ].filter(Boolean).join('\n');
+    return { prompt: compactOut, subject, scene, style, types, rolePlan, tone, compact: true };
   }
 
   // 未加载模板时的紧凑兜底
@@ -328,7 +375,7 @@ function buildClonePrompt({ analysis, brief, ratio, duration, model, template, m
 声音叙事：与参考视频同时间点BGM与转场音效同步。`;
   }
 
-  return { prompt: out, subject, scene, style, types, rolePlan, tone, compact: false };
+  return { prompt: out, subject, scene, style, types, rolePlan, tone, compact: !!compact, fromTemplate };
 }
 
 function compactPrompt(prompt, maxLen) {

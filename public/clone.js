@@ -35,9 +35,12 @@ function durTextOf(ms, withUnit = true) {
   return r.min === r.max ? (r.min + (withUnit ? ' 秒' : '')) : (r.min + '–' + r.max + (withUnit ? ' 秒' : ''));
 }
 
-// 一个模型可能有多种可用方式：首帧图生视频 / 多模态(视频+图) / 多图参考(仅图片，如可灵4.5)
+// 一个模型可能有多种可用方式：物体替换(原片复刻) / 首帧图生视频 / 多模态(视频+图) / 多图参考(仅图片)
 function cloneModesOf(m) {
   const out = [];
+  if (m.recreate && m.recreate.videoRefMax > 0 && m.recreate.imageRefMax > 0) {
+    out.push({ uiMode: 'object_swap', cliMode: 'object_swap', group: 'swap' });
+  }
   if (m.flf && m.flf.imageRefMax > 0 && (m.flf.refsMin ?? 1) <= 1) {
     out.push({ uiMode: 'first_last_frame', cliMode: 'first_last_frame', group: 'flf' });
   }
@@ -65,9 +68,9 @@ function cloneSpecInfo() {
   const model = sel.value;
   const opt = sel.selectedOptions && sel.selectedOptions[0];
   const uiMode = opt?.dataset?.mode || 'm2v';
-  const mode = uiMode === 'first_last_frame' ? 'first_last_frame' : 'm2v';
+  const mode = uiMode === 'first_last_frame' || uiMode === 'object_swap' ? uiMode : 'm2v';
   const m = state.models.find(x => x.model === model) || null;
-  const ms = m ? (mode === 'first_last_frame' ? m.flf : m.m2v) : null;
+  const ms = m ? (mode === 'object_swap' ? m.recreate : mode === 'first_last_frame' ? m.flf : m.m2v) : null;
   return { model, mode, uiMode, m, ms };
 }
 
@@ -82,7 +85,7 @@ function cloneResolution() {
 
 function capForMode(ms, uiMode) {
   if (!ms) return 0;
-  if (uiMode === 'm2v') {
+  if (uiMode === 'm2v' || uiMode === 'object_swap') {
     return Math.max(0, Math.min(ms.imageRefMax || 0, (ms.refsMax || 50) - 1));
   }
   return Math.max(0, Math.min(ms.imageRefMax || 0, ms.refsMax || ms.imageRefMax || 0));
@@ -149,6 +152,7 @@ function stepCloneDuration(dir) {
 
 /* ---------- 模型选择器（模糊搜索 + 分组下拉） ---------- */
 const MODEL_GROUPS = [
+  { key: 'swap', label: '物体替换（保留原片背景与动作 · 只换人物主体 · 非会员可用）', short: '物体替换' },
   { key: 'flf', label: '首帧图生视频（单张首帧图 · 非会员可用）', short: '首帧' },
   { key: 'imgref', label: '多图参考生视频（仅图片参考 · 动作按分镜还原）', short: '多图参考' },
   { key: 'm2v', label: '多模态参考（参考视频 + 多图 · 需 VIP 会员）', short: '多模态' }
@@ -175,9 +179,9 @@ function buildModelEntries() {
   for (const m of state.models) {
     const modes = cloneModesOf(m);
     for (const md of modes) {
-      const ms = md.uiMode === 'first_last_frame' ? m.flf : m.m2v;
+      const ms = md.uiMode === 'object_swap' ? m.recreate : md.uiMode === 'first_last_frame' ? m.flf : m.m2v;
       const cap = capForMode(ms, md.uiMode);
-      const dur = durTextOf(ms);
+      const dur = md.uiMode === 'object_swap' ? '跟随原片' : durTextOf(ms);
       const name = m.displayName || m.model;
       out.push({
         key: m.model + '|' + md.uiMode,
@@ -262,10 +266,11 @@ function renderModelTrigger() {
     return;
   }
   const cap = capForMode(ms, uiMode);
-  const dur = durTextOf(ms);
+  const dur = uiMode === 'object_swap' ? '跟随原片' : durTextOf(ms);
+  const groupKey = uiMode === 'object_swap' ? 'swap' : uiMode === 'first_last_frame' ? 'flf' : uiMode === 'm2v_image' ? 'imgref' : 'm2v';
   cur.innerHTML =
     '<span class="msel-name">' + esc(m.displayName || model) + '</span>' +
-    '<span class="msel-tag">' + esc(MODEL_GROUPS.find(g => g.key === (uiMode === 'first_last_frame' ? 'flf' : uiMode === 'm2v_image' ? 'imgref' : 'm2v'))?.short || '') + '</span>' +
+    '<span class="msel-tag">' + esc(MODEL_GROUPS.find(g => g.key === groupKey)?.short || '') + '</span>' +
     (cap ? '<span class="msel-chip">' + cap + ' 图</span>' : '') +
     (dur ? '<span class="msel-chip">' + esc(dur) + '</span>' : '');
 }
@@ -459,10 +464,11 @@ function updateCloneCapacity() {
     $c('cloneCapacity').textContent = '暂无可用模型';
     return;
   }
+  const isSwap = uiMode === 'object_swap';
   clone.imageLimit = computeCloneImageLimit();
   const used = clone.images.length;
   const overflow = Math.max(0, used - clone.imageLimit);
-  const modeLabel = uiMode === 'first_last_frame' ? '首帧图生视频' : uiMode === 'm2v_image' ? '多图参考（仅图片）' : '多模态参考';
+  const modeLabel = isSwap ? '物体替换（只换人）' : uiMode === 'first_last_frame' ? '首帧图生视频' : uiMode === 'm2v_image' ? '多图参考（仅图片）' : '多模态参考';
   $c('cloneCapacity').textContent = `图片 ${Math.min(used, clone.imageLimit)}/${clone.imageLimit}`;
   const assetHint = $c('cloneAssetHint');
   if (assetHint) {
@@ -472,12 +478,18 @@ function updateCloneCapacity() {
   }
   const depthLabel = $c('cloneDepthUseLabel');
   if (depthLabel) depthLabel.textContent = '用深度参考';
+  $c('cloneDepthBar')?.classList.toggle('hidden', isSwap);
+  $c('cloneSwapNote')?.classList.toggle('hidden', !isSwap);
+  $c('cloneRatioField')?.classList.toggle('hidden', isSwap);
+  $c('cloneDurationField')?.classList.toggle('hidden', isSwap);
 
-  const ratios = (ms.ratio || ['9:16']).filter(r => r !== 'adaptive');
-  const selRatio = $c('cloneSelRatio');
-  const old = selRatio.value;
-  selRatio.innerHTML = ratios.map(r => '<option value="' + esc(r) + '">' + esc(r) + '</option>').join('');
-  selRatio.value = ratios.includes(old) ? old : (ratios.includes(state.config.featureClone?.defaultRatio) ? state.config.featureClone.defaultRatio : ratios[0]);
+  if (!isSwap) {
+    const ratios = (ms.ratio || ['9:16']).filter(r => r !== 'adaptive');
+    const selRatio = $c('cloneSelRatio');
+    const old = selRatio.value;
+    selRatio.innerHTML = ratios.map(r => '<option value="' + esc(r) + '">' + esc(r) + '</option>').join('');
+    selRatio.value = ratios.includes(old) ? old : (ratios.includes(state.config.featureClone?.defaultRatio) ? state.config.featureClone.defaultRatio : ratios[0]);
+  }
 
   renderCloneDuration();
   renderCloneImages();
@@ -486,6 +498,11 @@ function updateCloneCapacity() {
 }
 
 function renderCloneDuration() {
+  const { uiMode } = cloneSpecInfo();
+  if (uiMode === 'object_swap') {
+    clone.duration = clone.videoDuration || null;
+    return;
+  }
   const r = cloneDurationRange();
   const input = $c('cloneDurationInput');
   if (input) {
@@ -854,7 +871,7 @@ async function cloneGeneratePrompt() {
     analysis: clone.analysis,
     brief: $c('cloneBrief').value.trim(),
     ratio: $c('cloneSelRatio').value,
-    duration: clone.duration || computeCloneDuration(),
+    duration: uiMode === 'object_swap' ? (clone.videoDuration || null) : (clone.duration || computeCloneDuration()),
     model, mode,
     imageOnly: uiMode === 'm2v_image',
     useDepth: uiMode === 'm2v' && cloneUseDepth(),
@@ -891,6 +908,7 @@ function cloneQuotePayload() {
   const duration = clone.duration || computeCloneDuration();
   const ratio = $c('cloneSelRatio').value;
   const base = { model, mode, ratio, resolution: cloneResolution(), duration, durationManual: clone.durationManual, projectId: state.projectId, prompt: '爆款视频复刻' };
+  if (uiMode === 'object_swap') return { ...base, mode: 'object_swap', imageRefs: images, videoRef: null, sourceNodeId: clone.video.nodeId, autoDuration: true, videoDuration: clone.videoDuration };
   if (uiMode === 'first_last_frame') return { ...base, mode: 'first_last_frame', imageRefs: images, videoRef: null, autoDuration: false };
   if (uiMode === 'm2v_image') return { ...base, mode: 'm2v', imageRefs: images, videoRef: null, autoDuration: !clone.durationManual, videoDuration: clone.durationManual ? null : clone.videoDuration };
   return { ...base, mode: 'm2v', imageRefs: images, videoRef: cloneVideoRef(), autoDuration: !clone.durationManual, videoDuration: clone.durationManual ? null : clone.videoDuration };
@@ -916,6 +934,10 @@ async function submitClone(creditCeiling = null, submitId = null) {
   if (!prompt) return toast('请先分析素材生成提示词（可再手动修改）', 'error');
 
   const { model, mode, uiMode } = cloneSpecInfo();
+  const preQuote = window.quoteState?.clone?.result;
+  if (uiMode === 'object_swap' && preQuote?.preflightBlocked) {
+    return toast(preQuote.error || '原片未通过即梦复刻预检，请更换原片', 'error');
+  }
   // 明确告知：勾选了深度参考但深度视频未就绪时，避免「以为传了深度视频、其实传了原视频」
   if (uiMode === 'm2v' && $c('chkCloneUseDepth').checked) {
     if (clone.depth.status === 'running') {
@@ -942,7 +964,8 @@ async function submitClone(creditCeiling = null, submitId = null) {
     autoDuration: !clone.durationManual,
     videoDuration: clone.durationManual ? null : clone.videoDuration,
     imageRefs: clone.images.slice(0, clone.imageLimit).map(x => 'node:' + x.nodeId).filter(Boolean),
-    videoRef: uiMode === 'm2v' ? cloneVideoRef() : null,
+    videoRef: uiMode === 'object_swap' ? null : (uiMode === 'm2v' ? cloneVideoRef() : null),
+    sourceNodeId: uiMode === 'object_swap' ? clone.video.nodeId : null,
     brief: $c('cloneBrief').value.trim(),
     assets: {
       video: clone.video ? { nodeId: clone.video.nodeId, fileName: clone.video.fileName } : null,
@@ -978,7 +1001,7 @@ async function submitClone(creditCeiling = null, submitId = null) {
   } catch (e) {
     const msg = e.message || '提交失败';
     if (/VIP|会员|permission denied/i.test(msg)) {
-      toast('所选模型或模式需要 VIP 会员，请在模型下拉选择「首帧图生视频」分组', 'error');
+      toast('当前账号未开通该模型所需的 VIP 权限，请在模型下拉选择标注「非会员可用」的模型', 'error');
     } else {
       toast('提交失败：' + msg, 'error');
     }
@@ -1327,7 +1350,7 @@ function restoreCloneJob(j) {
   if (!j || j.feature === 'depth') return;
   const sel = $c('cloneSelModel');
   const opts = [...sel.options];
-  const wantMode = j.mode === 'first_last_frame' ? 'first_last_frame' : 'm2v';
+  const wantMode = j.mode === 'first_last_frame' ? 'first_last_frame' : j.mode === 'object_swap' ? 'object_swap' : 'm2v';
   const opt = opts.find(o => o.value === j.model && o.dataset.mode === wantMode)
     || opts.find(o => o.value === j.model);
   if (opt) {

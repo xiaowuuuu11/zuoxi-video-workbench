@@ -11,6 +11,129 @@ function readLegacyFull() {
   try { return fs.readFileSync(LEGACY_FULL_FILE, 'utf8'); } catch { return ''; }
 }
 
+// 各模型官方提示词格式（按模型家族/版本整理，供用户选用；均为占位符模板，随素材自动填充）
+function officialTemplates() {
+  return [
+    {
+      id: 'object-swap-official',
+      name: '物体替换专用精简格式',
+      kind: 'compact',
+      scene: '即梦原片复刻 object_swap · 保留背景与动作只换人',
+      modelHint: '即梦视频复刻 V1.0 · ≤2000 字',
+      desc: '专为物体替换设计：不写逐秒动作分镜，只指明参考图人物与服装对应关系，背景、动作、运镜与时长由原片锁定。',
+      content: [
+        '【参考素材】',
+        '{{素材职责}}',
+        '【用户要求】',
+        '{{用户要求}}',
+        '【背景与动作保持】',
+        '以原视频为唯一场景与动作来源：沿用原片的背景环境、陈设、地面、光线色调、机位景别、运镜与转场，人物动作、姿态、走位与节奏逐段对齐原片，时长与原片一致；用参考图中的目标人物与穿搭完整替换原视频中的主角，五官、发型、体型与服装款式颜色跨镜头一致，替换后的角色自然融入原场景光影，画面清晰、人体结构正确。'
+      ].join('\n')
+    },
+    {
+      id: 'seedance-1-official',
+      name: 'Seedance 1.0 官方格式',
+      kind: 'dna',
+      scene: '火山引擎 Seedance 1.0 提示词公式',
+      modelHint: 'Seedance 1.0 Fast · 首帧 ≤2000 字',
+      desc: '官方基础公式：主体 + 动作 + 环境 + 镜头 + 光影/风格，单段紧凑自然语言，适配 Seedance 1.0 Fast 首帧图生视频 2000 字上限。',
+      content: [
+        '{{素材职责}}',
+        '{{用户要求}}',
+        '主体与环境：{{人物描述}}在{{场景描述}}中，{{风格描述}}。',
+        '动作与镜头：',
+        '{{动作镜头表}}',
+        '执行要求：{{深度说明}}。严格对齐参考视频的镜头顺序、动作节奏、人物走位、运镜与转场，仅将主体与穿搭替换为参考素材中的目标形象，不保留参考视频原人物的面部与服装特征。画幅 {{比例}}，约 {{时长}} 秒。',
+        '{{约束}}'
+      ].join('\n')
+    },
+    {
+      id: 'seedance-2-official',
+      name: 'Seedance 2.0 系列官方格式',
+      kind: 'dna',
+      scene: 'Seedance 2.0 系列全模态参考提示词指南',
+      modelHint: 'Seedance 2.0 / 2.0 fast / mini / VIP',
+      desc: '官方「全模态参考」写法：素材指代 + 一句话概述 + 镜头/时间轴分镜时序 + 全局约束，强调清晰指代每个素材的用途。',
+      content: [
+        '【素材指代】',
+        '{{素材职责}}',
+        '参考视频：{{深度说明}}；{{参考视频内容}}{{视频时长说明}}画幅 {{比例}}，总时长约 {{时长}} 秒。',
+        '【一句话概述】',
+        '{{人物描述}}在{{场景描述}}中完成人物与穿搭替换，{{风格描述}}；{{用户要求}}',
+        '【分镜时序】',
+        '{{动作镜头表}}',
+        '【全局约束】',
+        '{{约束}}',
+        '全片保持人物五官、发型、体型与服装款式颜色跨镜头一致；画面清晰、光影自然、人体结构正确；不出现字幕、水印、Logo 与多余人物。'
+      ].join('\n')
+    },
+    {
+      id: 'seedance-25-official',
+      name: 'Seedance 2.5 / 2.6 官方格式',
+      kind: 'dna',
+      scene: '火山引擎 Seedance 2.5 系列提示词指南',
+      modelHint: 'Seedance 2.5 / 2.5 Flash / 2.6 / 2.6 Flash',
+      desc: '官方四段式：素材描述 + 一句话概述 + 具体情节描述（时间轴/镜头）+ 全局补充，适配 2.5/2.6 整数秒时间戳与长视频直出。',
+      content: [
+        '【素材描述】',
+        '{{素材职责}}',
+        '动作与运镜参考：{{深度说明}}；{{参考视频内容}}{{视频时长说明}}画幅 {{比例}}，总时长 {{时长}} 秒。',
+        '【一句话概述】',
+        '{{人物描述}}在{{场景描述}}中完成人物与穿搭替换，{{风格描述}}；{{用户要求}}',
+        '【具体情节描述】',
+        '{{动作镜头表}}',
+        '【全局补充】',
+        '{{约束}}',
+        '全片保持机位、场景特征、整体声音与光影氛围与参考视频一致，主体五官、发型、体型、服装款式与颜色跨镜头不变；避免出现字幕、水印与多余人物。'
+      ].join('\n')
+    },
+    {
+      id: 'kling-official',
+      name: '可灵 Kling 4.0 / 4.5 官方格式',
+      kind: 'dna',
+      scene: '可灵 Kling 4.0 / 4.5 官方提示词指南',
+      modelHint: 'Kling 4.0 / 4.5 Preview',
+      desc: '官方五段写法：整体一句话（谁、在哪、光线材质、风格、镜头基调）+ 素材用途 + 分时间段动作与运镜 + 声音 + 收尾与禁忌。',
+      content: [
+        '【整体】',
+        '{{人物描述}}在{{场景描述}}中完成人物与穿搭替换，{{风格描述}}；镜头基调与参考视频一致。{{用户要求}}',
+        '【素材用途】',
+        '{{素材职责}}',
+        '参考视频只借动作、运镜、节奏与转场：{{深度说明}}；{{参考视频内容}}{{视频时长说明}}画幅 {{比例}}，总时长约 {{时长}} 秒。',
+        '【时间轴】',
+        '{{动作镜头表}}',
+        '【声音】',
+        '沿用参考视频的环境声、动作音效、配乐与转场节奏并与画面同步；原片无对白则不新增台词。',
+        '【收尾与禁忌】',
+        '收尾画面与声音状态与参考视频一致；不新增字幕、水印与多余人物。',
+        '{{约束}}'
+      ].join('\n')
+    },
+    {
+      id: 'happywan-official',
+      name: 'HappyWan 官方格式',
+      kind: 'dna',
+      scene: '阿里云百炼 HappyWan 视频生成 Prompt 指南',
+      modelHint: 'HappyWan / HappyWan Prime',
+      desc: '官方「高级公式」：概要 + 参考素材绑定 + 整体设定（场景、主体、美学、全局控制）+ 分镜设计。',
+      content: [
+        '【概要】',
+        '{{人物描述}}在{{场景描述}}中完成人物与穿搭替换，{{风格描述}}；{{用户要求}}',
+        '【参考素材绑定】',
+        '{{素材职责}}',
+        '参考视频用于动作、运镜与节奏：{{深度说明}}；{{参考视频内容}}{{视频时长说明}}画幅 {{比例}}，总时长 {{时长}} 秒。',
+        '【整体设定】',
+        '场景：{{场景描述}}',
+        '主体：{{人物描述}}',
+        '美学：{{风格描述}}',
+        '全局控制：{{约束}}',
+        '【分镜设计】',
+        '{{动作镜头表}}'
+      ].join('\n')
+    }
+  ];
+}
+
 function presetTemplates() {
   return [
     {
@@ -22,7 +145,8 @@ function presetTemplates() {
       desc: '你上传的原始模板：全局视听DNA（9 项固定字段）+ 拉片段（固有资产、固定锚点、起始衔接、按秒分段真实镜头/控制变化、结束交接、特殊约束）。',
       content: readLegacyFull(),
       builtin: false
-    }
+    },
+    ...officialTemplates()
   ];
 }
 
@@ -32,10 +156,17 @@ function normalizeStore(store) {
   // 移除早期预置、非用户上传的模板，防止复活
   const legacyPresetIds = new Set(['clone-compact', 'clone-variation', 'ecom-showcase', 'travel-mood']);
   items = items.filter(x => x && x.id && !legacyPresetIds.has(x.id));
-  // 确保用户上传的原始模板存在
+  // 确保用户上传的原始模板存在（保留其已有内容，不覆盖用户编辑）
   for (const p of presets) {
     const exists = items.find(x => x.id === p.id);
     if (!exists) items.push({ ...p, content: p.content || '全局视听DNA：\n{{视频类型与风格定位}}' });
+  }
+  // 官方格式模板随版本更新同步正文（避免旧模板残留）
+  const officialIds = new Set(officialTemplates().map(p => p.id));
+  for (const p of presets) {
+    if (!officialIds.has(p.id)) continue;
+    const cur = items.find(x => x.id === p.id);
+    if (cur) Object.assign(cur, p, { id: p.id });
   }
   items = items.filter(x => x && x.id && typeof x.content === 'string');
   let activeId = store?.activeId;

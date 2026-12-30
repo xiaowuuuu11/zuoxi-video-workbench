@@ -307,6 +307,34 @@ async function handleAuthSwitchSuccess() {
   }
 }
 
+// 即梦 CLI 的英文原文错误不直接暴露给前端，统一翻译为可理解的中文提示
+function friendlyErrorText(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '即梦服务暂未返回具体原因，请稍后重试';
+  const rules = [
+    [/account membership does not meet the access requirements|requires VIP membership|VIP membership|membership/i,
+      '当前账号不满足该模型的会员权限要求，需开通即梦 VIP 会员后使用（本次未扣费）'],
+    [/could not quote every requested item|quotation failed|quote failed/i,
+      '即梦未能给出本次报价，任务未提交也未扣费，请检查模型权限与素材后重试'],
+    [/insufficient credits|not enough credits|credit balance|out of credits/i,
+      '账号积分不足，请先充值或领取积分后重试'],
+    [/request parameters are invalid|invalid parameter|unrecognized subcommand/i,
+      '请求参数不符合模型要求，请检查原片时长、帧率、参考图数量与所选模型'],
+    [/is unavailable in canvas|resource is unavailable/i,
+      '素材在当前画布中不可用，请重新上传后再试'],
+    [/rate limit|too many requests/i, '请求过于频繁，请稍后再试'],
+    [/timeout|timed out/i, '即梦服务响应超时，请稍后重试'],
+    [/unauthorized|login.*expired|authentication/i, '即梦登录状态已失效，请重新授权账号']
+  ];
+  for (const [re, zh] of rules) if (re.test(s)) return zh;
+  // 其余纯英文报错一律给中文兜底，不把英文原文或 JSON 丢给用户
+  if (!/[\u4e00-\u9fa5]/.test(s)) {
+    if (s.startsWith('{') || s.startsWith('[')) return '即梦服务返回异常，请稍后重试（本次未扣费）';
+    return '即梦服务暂时无法处理本次请求，请检查模型权限、素材规格或稍后重试（本次未扣费）';
+  }
+  return s.slice(0, 600);
+}
+
 function cleanErr(r) {
   const raw = (r.stderr || r.stdout || r.error || 'CLI 执行失败').trim();
   // CLI 有时把 {"schemaVersion":"2","ok":false,"error":{"message":...}} 原样作为字符串放在 error 字段里
@@ -321,11 +349,11 @@ function cleanErr(r) {
       const msg = j?.error?.message || (typeof j?.error === 'string' ? j.error : null);
       if (msg) {
         const diag = j?.error?.diagnostics?.[0]?.detail;
-        return (diag ? `${msg}（${diag}）` : msg).slice(0, 600);
+        return friendlyErrorText(diag ? `${msg}（${diag}）` : msg);
       }
     } catch {}
   }
-  return raw.slice(-1200);
+  return friendlyErrorText(raw.slice(-1200));
 }
 
 // CLI --ref 统一使用 node:<id> 形式；兼容前端传裸 nodeId（node_xxx）
@@ -420,7 +448,9 @@ function quoteArgs(p, projectId, nodeId) {
 function isVipDenied(r) {
   const reason = r.json?.error?.reason || '';
   const detail = JSON.stringify(r.json?.error || {}) + '\n' + (r.stderr || '');
-  return /vip/i.test(reason) || /requires VIP|VIP membership/i.test(detail) || r.json?.error?.code === 5006;
+  return /vip|membership/i.test(reason)
+    || /requires VIP|VIP membership|account membership does not meet the access requirements/i.test(detail)
+    || r.json?.error?.code === 5006;
 }
 
 async function deleteDraftNode(projectId, nodeId) {
@@ -434,11 +464,66 @@ async function deleteDraftNode(projectId, nodeId) {
   } catch { return false; }
 }
 
+// 原片复刻只读预检：把 CLI 的 blocked/errorCode 翻译成可执行的中文原因
+async function inspectRecreate(projectId, sourceNodeId, model, spec, fallbackDuration = null) {
+  const r = await runCli(['node', 'recreate', 'video', 'inspect', '--project-id', projectId,
+    '--node-id', sourceNodeId, '--model', model, '--format', 'json', '--non-interactive']);
+  const item = r.json?.data?.items?.[0] || null;
+  const pf = item?.preflight || null;
+  const actual = pf?.actual?.video || {};
+  const duration = actual.durationSeconds ?? fallbackDuration;
+  const limits = spec?.recreate?.materials?.types?.find(t => t.mediaType === 'video')?.limits || {};
+  const minSec = limits.minDurationMs ? limits.minDurationMs / 1000 : 4;
+  const maxSec = limits.maxDurationMs ? limits.maxDurationMs / 1000 : 30.2;
+  const minFps = limits.minFps || 24;
+  const maxFps = limits.maxFps || 60;
+  const label = spec?.displayName || model;
+  const info = {
+    status: pf?.status || null,
+    errorCode: item?.errorCode ?? null,
+    durationSeconds: duration ?? null,
+    fps: actual.fps ?? null,
+    width: actual.width ?? null,
+    height: actual.height ?? null,
+    resolved: pf?.resolved || null,
+    requestId: r.json?.meta?.requestId || null
+  };
+  if (r.json?.ok === false || !pf || pf.status !== 'ready') {
+    let reason = '';
+    if (info.durationSeconds != null && info.durationSeconds < minSec) {
+      reason = `源视频只有 ${info.durationSeconds} 秒，低于「${label}」最低要求 ${minSec} 秒（支持 ${minSec}–${maxSec} 秒、${minFps}–${maxFps} fps），请换一段不短于 ${minSec} 秒的原片`;
+    } else if (info.durationSeconds != null && info.durationSeconds > maxSec) {
+      reason = `源视频 ${info.durationSeconds} 秒，超过「${label}」最长 ${maxSec} 秒的限制，请先剪短原片`;
+    } else if (info.fps != null && (info.fps < minFps || info.fps > maxFps)) {
+      reason = `源视频帧率 ${info.fps} fps 不在「${label}」要求范围（${minFps}–${maxFps} fps）内`;
+    } else {
+      reason = `原片未通过即梦「${label}」复刻预检（errorCode ${info.errorCode ?? '未知'}），请确认原片为 ${minSec}–${maxSec} 秒、${minFps}–${maxFps} fps 的可播放 MP4/MOV`
+        + (info.requestId ? `；requestId: ${info.requestId}` : '');
+    }
+    return { ok: false, preflight: info, error: reason };
+  }
+  return { ok: true, preflight: info };
+}
+
 async function quoteVideo(body) {
   return quoteSerialized(async () => {
     const mode = body.mode || 'm2v';
-    if (mode === 'recreate') {
-      return { ok: true, credits: null, estimated: true, note: '原片复刻按原片时长计费，提交时由即梦实时报价' };
+    if (mode === 'recreate' || ['object_swap', 'motion_transfer', 'creative_recast'].includes(mode)) {
+      const sourceNodeId = String(body.sourceNodeId || body.videoRef || '').replace(/^node:/, '');
+      if (!sourceNodeId || !body.model) {
+        return { ok: false, error: '请先上传参考视频并选择复刻模型' };
+      }
+      const projectId = body.projectId || (await ensureCanvas(null)).projectId;
+      const models = await getVideoModels();
+      const spec = models.find(m => m.model === body.model) || null;
+      const ins = await inspectRecreate(projectId, sourceNodeId, body.model, spec, body.videoDuration);
+      if (!ins.ok) return { ok: false, preflightBlocked: true, preflight: ins.preflight, error: ins.error };
+      const dur = ins.preflight.durationSeconds;
+      return {
+        ok: true, credits: null, estimated: true,
+        preflight: ins.preflight,
+        note: `原片 ${dur != null ? dur + ' 秒 · ' : ''}预检通过；原片复刻按原片时长计费，点击生成时由即梦实时报价并确认积分`
+      };
     }
     const projectId = body.projectId || (await ensureCanvas(null)).projectId;
     const prompt = String(body.prompt || '') || (mode === 't2v' ? '视频预览' : '');
@@ -522,15 +607,12 @@ async function quoteVideo(body) {
 }
 
 function vipQuote(r, params) {
-  const detail = (r.json?.error?.diagnostics || []).map(d => d.detail).join('；');
-  let msg = r.json?.error?.message || '';
-  if (msg === 'The selected model requires VIP membership.') msg = '所选模型需要 VIP 会员';
-  else if (msg === 'The selected resolution requires VIP membership.') msg = '当前所选分辨率需要 VIP 会员（可切换较低分辨率重试）';
+  const msg = friendlyErrorText(r.json?.error?.message || cleanErr(r));
   return {
     ok: false,
     vipRequired: true,
     credits: null,
-    error: detail || msg || '该模型或分辨率需要 VIP 会员',
+    error: msg,
     reason: r.json?.error?.reason || 'generation_vip_required',
     model: params.model
   };
@@ -781,7 +863,8 @@ const server = http.createServer(async (req, res) => {
       const models = await getVideoModels();
       const spec = models.find(m => m.model === model);
       if (!spec) return send(res, 200, { ok: false, error: '未知模型：' + model });
-      const ms = mode === 'first_last_frame' ? spec.flf : mode === 't2v' ? spec.t2v : mode === 'm2v' ? spec.m2v : null;
+      const ms = mode === 'first_last_frame' ? spec.flf : mode === 't2v' ? spec.t2v
+        : mode === 'm2v' ? spec.m2v : ['object_swap', 'motion_transfer', 'creative_recast'].includes(mode) ? spec.recreate : null;
       if (!ms) return send(res, 200, { ok: false, error: `模型 ${model} 不支持 ${mode} 模式` });
 
       const imgs = (Array.isArray(body.imageRefs) ? body.imageRefs : []).map(normRef).filter(Boolean);
@@ -789,6 +872,7 @@ const server = http.createServer(async (req, res) => {
       let refs;
       if (Array.isArray(body.refs) && body.refs.length) refs = body.refs.filter(Boolean);
       else if (mode === 'first_last_frame') refs = imgs.slice(0, Math.max(1, Math.min(2, ms.imageRefMax || 1)));
+      else if (mode === 'object_swap' || mode === 'motion_transfer' || mode === 'creative_recast') refs = imgs.slice(0, ms.imageRefMax || imgs.length);
       else if (mode === 'm2v') refs = [...imgs.slice(0, ms.imageRefMax || imgs.length), ...(vid ? [vid] : [])];
       else refs = [];
 
@@ -807,7 +891,10 @@ const server = http.createServer(async (req, res) => {
         resolution: body.resolution || ms.resolution?.[0] || '',
         duration,
         prompt: body.prompt || '',
-        refs
+        refs,
+        sourceNodeId: body.sourceNodeId || null,
+        videoRef: body.videoRef || null,
+        videoDuration: body.videoDuration || null
       });
       return send(res, 200, { ...r, mode, model, duration, quoteMode: mode });
     }
@@ -1082,7 +1169,8 @@ const server = http.createServer(async (req, res) => {
       const modelId = body.model || fc.defaultModel || fc.model || 'seedance_2.0_mini';
       const spec = models.find(m => m.model === modelId) || models.find(m => m.model === 'seedance_2.6') || models[0];
       const mode = body.mode || (spec?.m2v && spec.m2v.videoRefMax > 0 ? 'm2v' : 'first_last_frame');
-      const ms = mode === 'first_last_frame' ? spec?.flf : spec?.m2v;
+      const isSwapMode = mode === 'object_swap' || mode === 'motion_transfer' || mode === 'creative_recast';
+      const ms = isSwapMode ? spec?.recreate : mode === 'first_last_frame' ? spec?.flf : spec?.m2v;
       if (!vision.visionReady(fc.vision)) {
         return send(res, 200, {
           ok: false, visionMissing: true,
@@ -1130,8 +1218,10 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: false, visionError: e.message || String(e), error: '豆包视觉异常：' + (e.message || String(e)) + '。未生成提示词。' });
       }
 
-      const dur = cloneEngine.autoDuration(spec, refSeconds, cfg.defaults?.duration || 10, mode);
-      const passVideo = body.passVideo !== undefined ? !!body.passVideo : (mode === 'm2v' && !!(spec?.m2v?.videoRefMax > 0));
+      const dur = isSwapMode
+        ? { duration: refSeconds || 0, reason: '跟随原片时长' }
+        : cloneEngine.autoDuration(spec, refSeconds, cfg.defaults?.duration || 10, mode);
+      const passVideo = body.passVideo !== undefined ? !!body.passVideo : (!isSwapMode && mode === 'm2v' && !!(spec?.m2v?.videoRefMax > 0));
       const imageLimit = cloneEngine.imageRefLimit(spec, passVideo, mode);
       const used = images.length;
       return send(res, 200, {
@@ -1164,10 +1254,10 @@ const server = http.createServer(async (req, res) => {
       if (!body.analysis || body.analysis?.visionMeta?.provider !== 'doubao') {
         return send(res, 200, { ok: false, error: '提示词必须基于豆包视觉的真实看图结果生成。当前分析数据不含豆包视觉标识，请先在「豆包视觉」配置 API Key 并完成素材分析。' });
       }
-      const ms = mode === 'first_last_frame' ? spec?.flf : spec?.m2v;
-      const promptMax = ms?.promptMax || 15000;
-      // 模板选择：显式 templateId > 显式 template 文本 > 按模式自动匹配模板库
-      const needCompact = mode === 'first_last_frame' || mode === 't2v' || promptMax <= 3000;
+      const isSwapMode = mode === 'object_swap' || mode === 'motion_transfer' || mode === 'creative_recast';
+      const ms = isSwapMode ? spec?.recreate : mode === 'first_last_frame' ? spec?.flf : spec?.m2v;
+      const promptMax = ms?.promptMax || (isSwapMode ? 2000 : 15000);
+      // 模板选择：显式 templateId > 显式 template 文本 > 物体替换专用模板 > 当前默认模板
       let tplText = undefined;
       let tplUsed = null;
       if (body.templateId) {
@@ -1177,9 +1267,9 @@ const server = http.createServer(async (req, res) => {
       if (tplText === undefined && body.template != null) tplText = body.template;
       if (tplText === undefined) {
         const store = templates.listTemplates();
-        const active = store.items.find(x => x.id === store.activeId) || null;
-        const want = needCompact ? 'compact' : 'dna';
-        const pick = (active && (active.kind || 'dna') === want) ? active : (store.items.find(x => (x.kind || 'dna') === want) || active);
+        const pick = isSwapMode
+          ? (store.items.find(x => x.id === 'object-swap-official') || store.items.find(x => x.id === store.activeId) || store.items[0])
+          : (store.items.find(x => x.id === store.activeId) || store.items[0]);
         if (pick) { tplText = pick.content; tplUsed = { id: pick.id, name: pick.name, kind: pick.kind || 'dna' }; }
       }
       const built = cloneEngine.buildClonePrompt({
@@ -1293,7 +1383,8 @@ const server = http.createServer(async (req, res) => {
 
       const models = await getVideoModels();
       const spec = models.find(m => m.model === model) || null;
-      const ms = mode === 'first_last_frame' ? spec?.flf : mode === 'm2v' ? spec?.m2v : null;
+      const isSwapMode = mode === 'object_swap' || mode === 'motion_transfer' || mode === 'creative_recast';
+      const ms = isSwapMode ? spec?.recreate : mode === 'first_last_frame' ? spec?.flf : mode === 'm2v' ? spec?.m2v : null;
       let duration = body.duration ? Number(body.duration) : null;
       let durationReason = null;
       if (mode === 'm2v' || mode === 'first_last_frame') {
@@ -1319,8 +1410,9 @@ const server = http.createServer(async (req, res) => {
         truncatedImages = Math.max(0, imageRefs.length - imageLimit);
         imageRefs = imageRefs.slice(0, imageLimit);
       }
-      const refs = imageRefs.length || videoRef
-        ? (mode === 'first_last_frame' ? imageRefs : [...imageRefs, ...(videoRef ? [videoRef] : [])])
+      // 物体替换/原片复刻：原视频通过 --node-id 传入，--ref 只放参考图片
+      const refs = imageRefs.length || (videoRef && !isSwapMode)
+        ? (mode === 'first_last_frame' || isSwapMode ? imageRefs : [...imageRefs, ...(videoRef ? [videoRef] : [])])
         : (body.refs || []).filter(Boolean);
 
       let prompt = String(body.prompt || '');
@@ -1328,6 +1420,7 @@ const server = http.createServer(async (req, res) => {
       const compacted = cloneEngine.compactPrompt(prompt, promptMax);
       prompt = compacted.prompt;
 
+      const effectiveSourceNodeId = body.sourceNodeId || (videoRef ? videoRef.replace(/^node:/, '') : null);
       let args;
       if (mode === 'm2v' || mode === 'first_last_frame') {
         args = ['node', 'create', 'video', '--project-id', projectId, '--mode', mode, '--model', model,
@@ -1341,13 +1434,11 @@ const server = http.createServer(async (req, res) => {
         args.push('--run');
       } else {
         // recreate: object_swap | motion_transfer | creative_recast
-        const sourceNodeId = body.sourceNodeId;
+        const sourceNodeId = effectiveSourceNodeId;
         if (!sourceNodeId) return send(res, 400, { ok: false, error: '缺少参考视频节点 sourceNodeId' });
-        const inspect = await runCli(['node', 'recreate', 'video', 'inspect', '--project-id', projectId,
-          '--node-id', sourceNodeId, '--model', model, '--format', 'json']);
-        const preflight = inspect.json?.data?.items?.[0]?.preflight?.status;
-        if (inspect.json?.ok === false || (preflight && preflight !== 'ready')) {
-          return send(res, 400, { ok: false, error: '原片复刻预检未通过：' + (cleanErr(inspect) || JSON.stringify(inspect.json?.data || {})) });
+        const ins = await inspectRecreate(projectId, sourceNodeId, model, spec, body.videoDuration);
+        if (!ins.ok) {
+          return send(res, 400, { ok: false, preflightBlocked: true, preflight: ins.preflight, error: ins.error });
         }
         args = ['node', 'recreate', 'video', '--project-id', projectId, '--node-id', sourceNodeId,
           '--model', model, '--sub-mode', mode, '--submit-id', submitId, '--non-interactive', '--format', 'json'];
@@ -1381,7 +1472,7 @@ const server = http.createServer(async (req, res) => {
         refs,
         imageLimit: imageLimit || null,
         truncatedImages,
-        sourceNodeId: body.sourceNodeId || null,
+        sourceNodeId: isSwapMode ? effectiveSourceNodeId : (body.sourceNodeId || null),
         submitId: sid,
         status: approvalNeeded ? 'needs_approval' : (r.json?.ok === false ? 'failed' : 'submitted'),
         quote: approvalNeeded ? quote : null,

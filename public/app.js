@@ -47,10 +47,20 @@ function put(path, body) {
   return api(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 }
 function del(path) { return api(path, { method: 'DELETE' }); }
+// 界面兜底：任何纯英文 CLI 原文都不直接展示给用户
+function friendlyToastText(msg) {
+  const s = String(msg ?? '').trim();
+  const body = s.replace(/^(提交失败|生成失败|分析失败|操作失败|请求失败|错误|提示)[：:]\s*/, '');
+  if (!body || /[\u4e00-\u9fa5]/.test(body)) return s;
+  if (/[A-Za-z]{2,}/.test(body) && (/\s[A-Za-z]{2,}/.test(body) || body.startsWith('{') || body.startsWith('['))) {
+    return '即梦服务暂时无法处理本次请求，请检查模型权限、素材规格或稍后重试（本次未扣费）';
+  }
+  return s;
+}
 function toast(msg, type = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + type;
-  el.textContent = msg;
+  el.textContent = type === 'error' ? friendlyToastText(msg) : msg;
   $('toastWrap').appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
@@ -264,11 +274,15 @@ function updateCostUI(page) {
       subText = b.text; warn = b.warn;
     } else {
       val.textContent = '—';
-      setBadge('提交时报价', 'estimating');
+      setBadge(r.preflight?.status === 'ready' ? '预检通过 · 提交时报价' : '提交时报价', 'estimating');
       subText = r.note || '提交时由即梦实时报价';
     }
     if (r.adjustedRatio) subText += ` · 比例已自动调整为 ${r.adjustedRatio}`;
     if (r.adjustedResolution) subText += ` · 分辨率已自动调整为 ${r.adjustedResolution}`;
+  } else if (r && r.preflightBlocked) {
+    val.textContent = '—'; val.classList.add('error');
+    setBadge('预检未通过', 'error');
+    subText = r.error || '原片未通过即梦复刻预检'; warn = true;
   } else if (r && r.vipRequired) {
     val.textContent = '需 VIP'; val.classList.add('error');
     setBadge('当前账号不可用', 'error');
@@ -291,7 +305,8 @@ function updateCostUI(page) {
   if (btn && !btn.disabled) {
     const c = r && r.ok && r.credits != null ? r.credits : null;
     const lbl = $('cloneSubmitLabel');
-    const text = c != null ? `开始生成 · 预计 ${c} 积分` : '开始生成';
+    const text = r && r.preflightBlocked ? '原片不符合复刻要求'
+      : c != null ? `开始生成 · 预计 ${c} 积分` : '开始生成';
     if (lbl) lbl.textContent = text; else btn.textContent = text;
   }
 }
@@ -541,7 +556,7 @@ function tplById(id) { return (state.templates || []).find(x => x.id === id) || 
 function guessTplKind(content, fallback) {
   const c = String(content || '');
   if (c.includes('全局视听DNA')) return 'dna';
-  if (/\{\{(动作镜头表|素材职责|用户要求|深度说明)\}\}/.test(c)) return 'compact';
+  // 各模型官方格式均为结构化通用模板，不再自动判为 compact（避免预览被 2000 字上限误截断）
   return fallback || 'dna';
 }
 

@@ -283,10 +283,20 @@ function updateCostUI(page) {
     val.textContent = '—'; val.classList.add('error');
     setBadge('预检未通过', 'error');
     subText = r.error || '原片未通过即梦复刻预检'; warn = true;
+  } else if (r && r.resolutionVip) {
+    // 分辨率要 VIP：可换低分辨率绕过，属于可自助解决的问题
+    val.textContent = '需 VIP'; val.classList.add('error');
+    setBadge('分辨率需 VIP', 'error');
+    subText = r.error || '当前分辨率需要 VIP 会员，可改用更低分辨率后重试'; warn = true;
+    if (typeof offerLowerResolution === 'function') offerLowerResolution(r);
   } else if (r && r.vipRequired) {
     val.textContent = '需 VIP'; val.classList.add('error');
     setBadge('当前账号不可用', 'error');
     subText = r.error || '所选模型或分辨率需要 VIP 会员'; warn = true;
+  } else if (r && r.reason === 'video_ref_unsupported') {
+    val.textContent = '—'; val.classList.add('error');
+    setBadge('不支持视频参考', 'error');
+    subText = r.error || '当前模式不支持参考视频'; warn = true;
   } else if (r && r.error) {
     val.textContent = '—'; val.classList.add('error');
     setBadge('报价失败', 'error');
@@ -413,7 +423,6 @@ async function loadJobs() {
 }
 
 function jobTitle(j) {
-  if (j.feature === 'depth') return '深度/白膜提取';
   const modeLabel = j.mode === 'first_last_frame' ? '首尾帧' : j.mode === 'm2v' ? '多模态参考' : j.mode;
   return `${j.model || '任务'} · ${modeLabel || ''}`;
 }
@@ -430,7 +439,7 @@ const HISTORY_FILTERS = [
     icon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>'
   },
   {
-    key: 'clone', label: '爆款视频复刻', features: ['clone', 'depth'],
+    key: 'clone', label: '爆款视频复刻', features: ['clone'],
     icon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="5" width="14" height="14" rx="2.5"/><path d="M16.5 10.5l5-2.5v8l-5-2.5z"/></svg>'
   }
 ];
@@ -901,7 +910,6 @@ function bindEvents() {
     } else if (reuseBtn) {
       const j = state.jobs.find(x => x.id === reuseBtn.dataset.reuse);
       if (!j) return;
-      if (j.feature === 'depth') return toast('深度提取记录不支持复用参数', 'error');
       switchView('clone');
       if (window.restoreCloneJob) window.restoreCloneJob(j);
       if (window.showCloneResult) window.showCloneResult(j);
@@ -914,11 +922,10 @@ function bindEvents() {
     const j = state.jobs.find(x => x.id === state.activeJobId);
     switchView('clone');
     renderRail();
-    if (j && window.showCloneResult && j.feature !== 'depth') {
+    if (j && window.showCloneResult) {
       if (window.restoreCloneJob) window.restoreCloneJob(j);
       window.showCloneResult(j);
     }
-    else toast('深度提取记录请在任务历史中查看');
   });
   $('btnRailAll').addEventListener('click', () => switchView('history'));
   $('btnRailNew').addEventListener('click', () => {

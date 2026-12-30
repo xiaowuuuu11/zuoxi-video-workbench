@@ -99,10 +99,7 @@
         </div>
       </nav>
       <div class="sidebar-foot">
-        <div class="canvas-info nav-hide">
-          <div class="canvas-label">当前画布</div>
-          <div class="canvas-id" id="canvasId">未绑定</div>
-        </div>
+        <div class="canvas-info nav-hide"><span class="canvas-label">画布</span><span class="canvas-id" id="canvasId">未绑定</span></div>
         <div class="sidebar-brandline nav-hide">左西视频工作台</div>
       </div>
     </aside>
@@ -118,43 +115,46 @@
               <div class="param-head-title">爆款视频复刻</div>
             </div>
             <div class="param-scroll">
+              <div class="hint-bar" id="cloneGuideBar">上传参考视频与参考图，点「生成提示词」识别素材，再点「开始生成」</div>
+
               <section class="card">
                 <div class="card-head">
-                  <h2>上传素材</h2>
+                  <h2><i class="sec-dot"></i>上传素材</h2>
+                  <span class="hint">视频 ×1 · 图片多张</span>
                 </div>
-                <div class="upload-grid">
-                  <div class="upload-slot upload-slot-video">
-                    <div class="upload-slot-head"><span class="slot-ico">▶</span><b>参考视频</b><span class="slot-hint">×1</span></div>
-                    <div class="upload-box" id="cloneBoxVideo">
-                      <input type="file" id="cloneFileVideo" accept="video/*" hidden />
-                      <div class="upload-placeholder">
-                        <span class="up-plus">+</span>
-                        <span class="up-type">上传视频</span>
-                      </div>
-                      <div class="upload-preview hidden">
-                        <video id="clonePreviewVideo" muted playsinline controls></video>
-                        <button class="remove-btn" id="cloneRemoveVideo" title="移除">×</button>
-                        <div class="upload-meta" id="cloneMetaVideo"></div>
-                      </div>
+
+                <div class="asset-block asset-video">
+                  <div class="asset-label"><span class="asset-ico">▶</span><b>参考视频</b><span class="asset-count">×1</span></div>
+                  <div class="upload-box" id="cloneBoxVideo">
+                    <input type="file" id="cloneFileVideo" accept="video/*" hidden />
+                    <div class="upload-placeholder">
+                      <span class="up-plus">+</span>
+                      <span class="up-type">点击或拖拽上传视频</span>
+                    </div>
+                    <div class="upload-preview hidden">
+                      <video id="clonePreviewVideo" muted playsinline controls></video>
+                      <button class="remove-btn" id="cloneRemoveVideo" title="移除">×</button>
+                      <div class="upload-meta" id="cloneMetaVideo"></div>
                     </div>
                   </div>
-                  <div class="upload-slot upload-slot-images">
-                    <div class="upload-slot-head"><span class="slot-ico">▣</span><b>参考图片</b><span class="slot-hint">可多选</span></div>
-                    <div class="upload-box clone-multi-box" id="cloneBoxImages">
-                      <input type="file" id="cloneFileImages" accept="image/*" multiple hidden />
-                      <div class="upload-placeholder">
-                        <span class="up-plus">+</span>
-                        <span class="up-type">上传图片</span>
+                </div>
+
+                <div class="asset-block asset-images">
+                  <div class="asset-label"><span class="asset-ico">▣</span><b>参考图片</b><span class="asset-count">可多选</span></div>
+                  <div class="upload-box clone-multi-box" id="cloneBoxImages">
+                    <input type="file" id="cloneFileImages" accept="image/*" multiple hidden />
+                    <div class="upload-placeholder">
+                      <span class="up-plus">+</span>
+                      <span class="up-type">点击或拖拽上传参考图片（人物 / 穿搭 / 场景）</span>
+                    </div>
+                    <div class="clone-images-filled hidden" id="cloneImagesFilled">
+                      <div class="clone-images-head">
+                        <div class="clone-images-title">已上传 <b id="cloneImgCount">0</b> 张<span id="cloneImgLimitHint"></span></div>
                       </div>
-                      <div class="clone-images-filled hidden" id="cloneImagesFilled">
-                        <div class="clone-images-head">
-                          <div class="clone-images-title">已上传 <b id="cloneImgCount">0</b> 张<span id="cloneImgLimitHint"></span></div>
-                        </div>
-                        <div class="clone-image-strip" id="cloneImageStrip"></div>
-                        <button type="button" class="clone-add-tile" id="btnCloneAddImages" title="添加图片">
-                          <span class="add-plus">+</span><span class="add-text">添加</span>
-                        </button>
-                      </div>
+                      <div class="clone-image-strip" id="cloneImageStrip"></div>
+                      <button type="button" class="clone-add-tile" id="btnCloneAddImages" title="添加图片">
+                        <span class="add-plus">+</span><span class="add-text">添加</span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -162,6 +162,7 @@
 
                 <div class="clone-depth-bar" id="cloneDepthBar">
                   <div class="clone-depth-head">
+                    <span class="depth-label">深度参考</span>
                     <button class="btn btn-soft btn-sm" id="btnCloneDepth" disabled>提取深度视频</button>
                     <label class="check-inline"><input type="checkbox" id="chkCloneUseDepth" checked /> <span id="cloneDepthUseLabel">用深度参考</span></label>
                   </div>
@@ -176,7 +177,7 @@
 
               <section class="card">
                 <div class="card-head">
-                  <h2>生成参数</h2>
+                  <h2><i class="sec-dot"></i>生成参数</h2>
                 </div>
                 <div class="form-grid">
                   <div class="field full" id="cloneModelField">
@@ -227,63 +228,19 @@
                 </div>
               </section>
 
-              <section class="card vision-card" id="visionCard">
-                <div class="card-head">
-                  <h2>豆包视觉</h2>
-                  <span class="hint" id="visionState">检测中…</span>
-                </div>
-                <div class="vision-guide collapsed" id="visionGuide">
-                  <div class="vision-guide-head">
-                    <b>API Key 获取指引</b>
-                    <button class="link-btn" id="btnVisionGuideToggle" type="button">展开</button>
-                  </div>
-                  <ol class="vision-guide-steps">
-                    <li>打开<a href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">火山方舟 API Key 管理页</a>，创建并复制 <code>ark-...</code> 开头的 Key</li>
-                    <li>粘贴到下方 →「保存并使用」→「测试连接」</li>
-                  </ol>
-                  <div class="vision-guide-links">
-                    <a class="btn btn-soft btn-sm" href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">↗ 打开 API Key 管理页</a>
-                  </div>
-                </div>
-                <div class="form-grid" style="margin-top:8px">
-                  <label class="field full">
-                    <span class="field-label">Base URL（火山方舟 Ark）</span>
-                    <input id="visionBaseUrl" placeholder="https://ark.cn-beijing.volces.com/api/v3" autocomplete="off" />
-                  </label>
-                  <label class="field">
-                    <span class="field-label">模型名 / 接入点 ID</span>
-                    <input id="visionModel" list="visionModelList" placeholder="doubao-seed-2-1-turbo-260628" autocomplete="off" />
-                    <datalist id="visionModelList">
-                      <option value="doubao-seed-2-1-turbo-260628"></option>
-                      <option value="doubao-1-5-vision-pro-32k-250115"></option>
-                      <option value="doubao-1-5-thinking-vision-pro-250428"></option>
-                      <option value="doubao-seed-1-6-250615"></option>
-                    </datalist>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">API Key</span>
-                    <input id="visionKey" type="password" placeholder="API Key" autocomplete="new-password" />
-                  </label>
-                </div>
-                <div class="vision-actions">
-                  <button class="btn btn-soft btn-sm" id="btnVisionSave">保存并使用</button>
-                  <button class="btn btn-soft btn-sm" id="btnVisionTest">测试连接</button>
-                  <span class="vision-status" id="visionStatus"></span>
-                </div>
-              </section>
-
               <section class="card">
                 <div class="card-head">
-                  <h2>要求概述</h2>
-                  <span class="hint">可选</span>
+                  <h2><i class="sec-dot"></i>复刻要求</h2>
+                  <button class="vision-state-chip" id="btnVisionJump" type="button" title="配置豆包视觉 API Key">
+                    <span class="vs-dot" id="visionStateDot"></span><span id="visionState">检测中…</span>
+                  </button>
                 </div>
-                <textarea id="cloneBrief" rows="2" placeholder="复刻要求（可选）"></textarea>
+                <textarea id="cloneBrief" rows="2" placeholder="复刻要求（可选）：例如保留原片运镜、换成清爽暖色调"></textarea>
                 <div class="vision-actions">
                   <button class="btn btn-primary btn-sm" id="btnCloneAnalyze">生成提示词</button>
                   <span class="vision-status" id="cloneCapacity"></span>
                 </div>
                 <div class="prompt-warn hidden" id="analyzeWarn"></div>
-                <div class="analysis-panel hidden" id="cloneAnalysisPanel"></div>
               </section>
             </div>
 
@@ -303,43 +260,47 @@
             </div>
           </div>
 
-          <!-- 中：结果区 -->
+          <!-- 中：结果区（素材识别折叠卡 + 提示词编辑 + 大留白生成画布） -->
           <div class="result-col">
-            <div class="result-toolbar">
-              <span class="rt-title">提示词与生成结果</span>
-            </div>
+            <div class="analysis-panel hidden" id="cloneAnalysisPanel"></div>
 
             <div class="card prompt-card">
-              <div class="card-head">
-                <h2>提示词</h2>
+              <div class="card-head prompt-card-head">
+                <div class="prompt-head-left">
+                  <h2>提示词</h2>
+                  <span class="char-count" id="cloneCharCount">0 字</span>
+                </div>
                 <div class="head-actions">
                   <select class="tpl-select" id="cloneSelTemplate" title="选择提示词模板"></select>
-                  <span class="char-count" id="cloneCharCount">0 字</span>
                   <button class="btn btn-soft btn-sm" id="btnCloneRegen">按要求重写</button>
                 </div>
               </div>
-              <textarea id="clonePrompt" rows="12" placeholder="提示词"></textarea>
+              <textarea id="clonePrompt" rows="6" placeholder="上传素材并点击「生成提示词」后，这里会展示可编辑的分镜提示词"></textarea>
               <div class="hint prompt-hint" id="clonePromptTemplate"></div>
               <div class="prompt-warn hidden" id="clonePromptWarn"></div>
             </div>
 
-            <div class="card result-card" id="cloneResultEmpty">
-              <div class="card-head"><h2>生成结果</h2></div>
-              <div class="result-empty-frame">
-                <div class="empty-box">等待生成</div>
+            <div class="result-stage">
+              <div class="result-stage-head">
+                <h2>生成结果</h2>
+                <span class="status-pill hidden" id="cloneResultStatus">已提交</span>
               </div>
-            </div>
-
-            <div class="card result-card hidden" id="cloneResultCard">
-              <div class="card-head">
-                <div class="head-actions">
-                  <span class="status-pill" id="cloneResultStatus">已提交</span>
-                  <h2>当前复刻任务</h2>
+              <div class="result-empty-canvas" id="cloneResultEmpty">
+                <div class="empty-illustration">
+                  <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="7" y="10" width="34" height="28" rx="5" />
+                    <circle cx="17" cy="19" r="2.5" />
+                    <path d="M10 32l9-9 7 7 5-5 7 7" />
+                  </svg>
                 </div>
+                <div class="empty-title">还没有生成结果</div>
+                <div class="empty-desc">上传参考素材后，点击「开始生成」，AI 成片会显示在这里</div>
               </div>
-              <div class="result-body">
-                <div class="result-media" id="cloneResultMedia"></div>
-                <div class="result-info" id="cloneResultInfo"></div>
+              <div class="card result-card hidden" id="cloneResultCard">
+                <div class="result-body">
+                  <div class="result-media" id="cloneResultMedia"></div>
+                  <div class="result-info" id="cloneResultInfo"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -456,7 +417,7 @@
         </div>
       </section>
 
-      <!-- 账号与画布 -->
+      <!-- 账号与画布（含豆包视觉设置，与创作流程分离） -->
       <section class="view hidden" id="view-account">
         <div class="page-head">
           <h1>账号与画布</h1>
@@ -473,6 +434,51 @@
           <div class="card">
             <div class="card-head"><h2>画布</h2></div>
             <div id="canvasDetail" class="kv-list"></div>
+          </div>
+        </div>
+        <div class="card vision-card" id="visionCard" style="margin-top:14px">
+          <div class="card-head">
+            <h2><i class="sec-dot"></i>豆包视觉（素材识别）</h2>
+            <span class="hint" id="visionStateMirror"></span>
+          </div>
+          <div class="vision-guide collapsed" id="visionGuide">
+            <div class="vision-guide-head">
+              <b>API Key 获取指引</b>
+              <button class="link-btn" id="btnVisionGuideToggle" type="button">展开</button>
+            </div>
+            <ol class="vision-guide-steps">
+              <li>打开<a href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">火山方舟 API Key 管理页</a>，创建并复制 <code>ark-...</code> 开头的 Key</li>
+              <li>粘贴到下方 →「保存并使用」→「测试连接」</li>
+            </ol>
+            <div class="vision-guide-links">
+              <a class="btn btn-soft btn-sm" href="https://ark.volcengine.com/region:cn-beijing/apikey" target="_blank" rel="noopener">↗ 打开 API Key 管理页</a>
+            </div>
+          </div>
+          <div class="form-grid" style="margin-top:8px">
+            <label class="field full">
+              <span class="field-label">Base URL（火山方舟 Ark）</span>
+              <input id="visionBaseUrl" placeholder="https://ark.cn-beijing.volces.com/api/v3" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field-label">模型名 / 接入点 ID</span>
+              <input id="visionModel" list="visionModelList" placeholder="doubao-seed-2-1-turbo-260628" autocomplete="off" />
+              <datalist id="visionModelList">
+                <option value="doubao-seed-2-1-turbo-260628"></option>
+                <option value="doubao-1-5-vision-pro-32k-250115"></option>
+                <option value="doubao-1-5-thinking-vision-pro-250428"></option>
+                <option value="doubao-seed-1-6-250615"></option>
+              </datalist>
+            </label>
+            <label class="field">
+              <span class="field-label">API Key</span>
+              <input id="visionKey" type="password" placeholder="API Key" autocomplete="new-password" />
+            </label>
+          </div>
+          <div class="vision-actions">
+            <button class="btn btn-soft btn-sm" id="btnVisionSave">保存并使用</button>
+            <button class="btn btn-soft btn-sm" id="btnVisionTest">测试连接</button>
+            <button class="link-btn" id="btnGetApiKey" type="button">不知道去哪拿？点我指引</button>
+            <span class="vision-status" id="visionStatus"></span>
           </div>
         </div>
       </section>

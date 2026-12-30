@@ -99,6 +99,69 @@ function runCli(args, timeoutMs = 0) {
   });
 }
 
+// 在本机实测：即梦 CLI 由 Node 服务进程直接 spawn 时，首次调用成功、随后连续返回
+// 退出码 5 且无任何输出（CLI 自身合法退出码只有 0/1/2/10/11/13/20，说明是被外部中断）。
+// 但同一个 CLI 在「独立于服务进程」的普通子进程里始终正常。
+// 因此涉及真实报价/提交（需要稳定多次往返）的调用，统一交给一个独立的 Node 子进程去执行，
+// 由它负责 spawn CLI 并把结果回传，服务进程只做转发。
+const CLI_BRIDGE = path.join(ROOT, 'scripts', 'cli-bridge.js');
+let cliBridgeOk = null;
+
+function runCliIsolated(args, timeoutMs = 120000) {
+  return new Promise((resolve) => {
+    if (!fs.existsSync(CLI_BRIDGE)) return resolve({ code: 127, stdout: '', stderr: 'cli-bridge missing', json: null, error: 'cli-bridge missing' });
+    let child;
+    try {
+      child = spawn(process.execPath, [CLI_BRIDGE, JSON.stringify(args)], {
+        windowsHide: true, cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe']
+      });
+    } catch (e) {
+      return resolve({ code: 1, stdout: '', stderr: '', json: null, error: e.message });
+    }
+    let stdout = '', stderr = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; try { child.kill(); } catch {} resolve({ code: 124, stdout, stderr, json: null, error: 'CLI timeout' }); }
+    }, timeoutMs + 15000);
+    child.stdout.on('data', d => { stdout += d.toString('utf8'); });
+    child.stderr.on('data', d => { stderr += d.toString('utf8'); });
+    child.on('error', err => {
+      if (!settled) { settled = true; clearTimeout(timer); resolve({ code: 1, stdout, stderr, json: null, error: err.message }); }
+    });
+    child.on('close', code => {
+      if (!settled) {
+        settled = true; clearTimeout(timer);
+        // 桥进程把 CLI 的原始 stdout/stderr 原样回传，这里再解析一次
+        const parsed = parseJsonLines(stdout) || parseJsonLines(stderr);
+        resolve({ code: code ?? 1, stdout, stderr, json: parsed, error: null });
+      }
+    });
+  });
+}
+
+// 报价/提交这类需要连续多次 CLI 往返的场景走隔离进程；只读单次调用留在本进程（更快）
+async function runCliStable(args, timeoutMs = 120000) {
+  const direct = await runCli(args, timeoutMs);
+  if (direct.code === 0) return direct;
+  const iso = await runCliIsolated(args, timeoutMs);
+  if (iso.code === 0 || (iso.json && (iso.json.ok === false || iso.json.data))) return iso;
+  return direct.json ? direct : iso;
+}
+
+// 即梦 CLI 在本机偶发返回非 0 退出码（如 5），重试一次即可恢复；
+// 报价/提交依赖 CLI 稳定性，这里统一做一次短退避重试
+async function runCliRetry(args, timeoutMs = 0, attempts = 2) {
+  let last = null;
+  for (let i = 0; i < attempts; i++) {
+    last = await runCli(args, timeoutMs);
+    if (last.code === 0) return last;
+    // JSON 错误回执（如 VIP 拒绝、参数非法）是业务结果，重试无意义
+    if (last.json && (last.json.ok === false || last.json.data)) return last;
+    if (i < attempts - 1) await new Promise(r => setTimeout(r, 600));
+  }
+  return last;
+}
+
 function runPy(script, args, timeoutMs = 90000) {
   return new Promise((resolve) => {
     const child = spawn(PY_EXE, [script, ...args], { windowsHide: true, cwd: ROOT });
@@ -276,8 +339,8 @@ function buildUpdateStatus() {
 async function handleAuthSwitchSuccess() {
   try {
     const [st, acct] = await Promise.all([
-      runCli(['auth', 'status', '--non-interactive', '--format', 'json']),
-      runCli(['auth', 'account', '--non-interactive', '--format', 'json'])
+      runCliStable(['auth', 'status', '--non-interactive', '--format', 'json'], 15000),
+      runCliStable(['auth', 'account', '--non-interactive', '--format', 'json'], 15000)
     ]);
     const logged = st.json?.data?.loggedIn !== false && (acct.json?.ok === true);
     if (!logged) {
@@ -312,15 +375,18 @@ function friendlyErrorText(raw) {
   const s = String(raw || '').trim();
   if (!s) return '即梦服务暂未返回具体原因，请稍后重试';
   const rules = [
-    [/account membership does not meet the access requirements|requires VIP membership|VIP membership|membership/i,
-      '当前账号不满足该模型的会员权限要求，需开通即梦 VIP 会员后使用（本次未扣费）'],
+    // 分辨率 VIP 与模型 VIP 是两回事：前者可换低分辨率绕过，后者必须换模型
+    [/selected resolution requires VIP|resolution requires VIP/i,
+      '当前分辨率需要 VIP 会员，可改用更低的分辨率（如 480p）后重试（本次未扣费）'],
+    [/selected model requires VIP|account membership does not meet the access requirements|requires VIP membership|VIP membership|membership/i,
+      '当前账号不满足该模型的会员权限要求，需开通即梦 VIP 会员或改选标注「非会员可用」的模型（本次未扣费）'],
     [/could not quote every requested item|quotation failed|quote failed/i,
       '即梦未能给出本次报价，任务未提交也未扣费，请检查模型权限与素材后重试'],
     [/insufficient credits|not enough credits|credit balance|out of credits/i,
       '账号积分不足，请先充值或领取积分后重试'],
     [/request parameters are invalid|invalid parameter|unrecognized subcommand/i,
       '请求参数不符合模型要求，请检查原片时长、帧率、参考图数量与所选模型'],
-    [/is unavailable in canvas|resource is unavailable/i,
+    [/is unavailable in canvas|resource is unavailable|NOT_FOUND|not found/i,
       '素材在当前画布中不可用，请重新上传后再试'],
     [/rate limit|too many requests/i, '请求过于频繁，请稍后再试'],
     [/timeout|timed out/i, '即梦服务响应超时，请稍后重试'],
@@ -376,6 +442,9 @@ function modeSpec(mode) {
   const refs = mode.references || {};
   const refMax = t => (refs.types || []).find(x => x.mediaType === t)?.max || 0;
   const flag = name => (mode.flags || []).find(f => f.flag === name) || null;
+  const resolutions = flag('--resolution')?.values || [];
+  // vipResolutions 列出的是「该模式下需要 VIP 的分辨率」，其余分辨率对非会员可用
+  const vipResolutions = mode.vipResolutions || [];
   return {
     videoRefMax: refMax('video'),
     imageRefMax: refMax('image'),
@@ -383,15 +452,83 @@ function modeSpec(mode) {
     refsMin: refs.min ?? 0,
     refsMax: refs.max ?? 0,
     ratio: flag('--ratio')?.values || [],
-    resolution: flag('--resolution')?.values || [],
+    resolution: resolutions,
+    // 非会员可用的分辨率（排除 VIP 专属档位）
+    freeResolutions: resolutions.filter(r => !vipResolutions.some(v => String(v).toLowerCase() === String(r).toLowerCase())),
+    vipResolutions,
     duration: flag('--duration') || null,
     promptMax: flag('--prompt')?.maxLength || (mode.name === 'recreate' ? 2000 : 15000),
     promptRequired: !!flag('--prompt')?.required
   };
 }
 
+// ================= 视频模型目录缓存 =================
+// 即梦 CLI 在本机偶发返回退出码 5（无任何输出），服务进程内首次调用成功后
+// 后续调用可能连续失败。模型目录本身是静态的，缓存后报价链路不再依赖实时 CLI 调用。
+const MODELS_CACHE_FILE = path.join(DATA, 'models-cache.json');
+let modelsMemCache = null;          // { items, savedAt }
+let modelsCachePrimed = false;      // 是否已尝试过一次真实拉取
+
+function getCachedModels(allowStale = false) {
+  if (modelsMemCache && modelsMemCache.items.length) {
+    if (allowStale) return modelsMemCache;
+    // 内存缓存 6 小时内直接用
+    if (Date.now() - modelsMemCache.savedAt < 6 * 3600 * 1000) return modelsMemCache;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(MODELS_CACHE_FILE, 'utf8'));
+    if (raw && Array.isArray(raw.items) && raw.items.length) {
+      const age = Date.now() - (raw.savedAt || 0);
+      if (allowStale || age < 24 * 3600 * 1000) {
+        modelsMemCache = { items: raw.items, savedAt: raw.savedAt || Date.now() };
+        return modelsMemCache;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function saveCachedModels(items) {
+  const payload = { savedAt: Date.now(), items };
+  modelsMemCache = payload;
+  try { fs.writeFileSync(MODELS_CACHE_FILE, JSON.stringify(payload), 'utf8'); } catch {}
+}
+
+// 服务启动时预热一次模型目录：CLI 首次调用最容易成功
+async function primeModelsCache() {
+  if (modelsCachePrimed) return;
+  modelsCachePrimed = true;
+  try {
+    const r = await runCliRetry(['model', 'ls', '--type', 'video', '--format', 'json'], 60000, 3);
+    const raw = (r.json?.data?.items || []).map(m => {
+      const find = name => m.modes.find(x => x.name === name);
+      const rec = find('recreate');
+      return {
+        model: m.model,
+        displayName: m.displayName,
+        modes: m.modes.map(x => x.name),
+        m2v: modeSpec(find('m2v')),
+        flf: modeSpec(find('first_last_frame')),
+        t2v: modeSpec(find('t2v')),
+        recreate: rec ? modeSpec(rec) : null
+      };
+    });
+    if (raw.length) { saveCachedModels(raw); console.log(`[models] 预热缓存成功：${raw.length} 个视频模型`); }
+    else console.warn(`[models] 预热失败（CLI code=${r.code}），将使用落盘缓存`);
+  } catch (e) {
+    console.warn('[models] 预热异常：' + (e.message || e));
+  }
+}
+
 async function getVideoModelsDetailed() {
-  const r = await runCli(['model', 'ls', '--type', 'video', '--format', 'json']);
+  // 优先用内存缓存，其次用落盘缓存；只有都没有时才真调 CLI
+  const cached = getCachedModels();
+  if (cached && cached.items.length) return { items: cached.items, error: null, fromCache: true };
+
+  const r = await runCliRetry(['model', 'ls', '--type', 'video', '--format', 'json']);
+  if (r.code !== 0 && (!r.json || !r.json.data)) {
+    console.error(`[models] CLI 失败 code=${r.code} err=${r.error || ''} stderr=${String(r.stderr || '').slice(0, 500)} stdout=${String(r.stdout || '').slice(0, 300)}`);
+  }
   const items = (r.json?.data?.items || []).map(m => {
     const find = name => m.modes.find(x => x.name === name);
     const rec = find('recreate');
@@ -405,7 +542,11 @@ async function getVideoModelsDetailed() {
       recreate: rec ? modeSpec(rec) : null
     };
   });
-  if (items.length) return { items, error: null };
+  if (items.length) { saveCachedModels(items); return { items, error: null, fromCache: false }; }
+
+  // CLI 失败但落盘缓存里有 → 用缓存兜底，不让报价链路整条断掉
+  const stale = getCachedModels(true);
+  if (stale && stale.items.length) return { items: stale.items, error: null, fromCache: true, stale: true };
 
   let err = r.json?.error?.message || r.json?.error?.detail || r.json?.message || String(r.stderr || '').trim().slice(-400) || r.error || '';
   if (!err && r.code !== 0) err = `即梦 CLI 执行失败（退出码 ${r.code}）`;
@@ -421,6 +562,54 @@ async function getVideoModelsDetailed() {
 
 async function getVideoModels() {
   return (await getVideoModelsDetailed()).items;
+}
+
+// 报价前的本地参数预检：把「引用数量/类型不符」这类问题在本地就拦下，
+// 给出可操作的提示，避免浪费一次即梦 CLI 往返（以及在画布留下临时节点）
+function preflightRefs({ mode, ms, imgs, vid, refs }) {
+  if (!ms) return { ok: false, error: '所选模型缺少该模式的规格信息，请重新加载模型列表' };
+  const imgCount = imgs.length;
+  const vidCount = vid ? 1 : 0;
+
+  // 视频引用上限：m2v 很多模型根本不接视频 ref，传了必然被拒
+  if (vidCount && ms.videoRefMax === 0) {
+    return {
+      ok: false,
+      error: `「${mode === 'm2v' ? '多模态参考' : mode}」模式不支持参考视频，当前模型只接受图片参考。请改用「多图参考」模式或选择支持视频参考的模型`,
+      reason: 'video_ref_unsupported',
+      suggestion: 'm2v_image'
+    };
+  }
+  if (vidCount && ms.videoRefMax != null && vidCount > ms.videoRefMax) {
+    return {
+      ok: false,
+      error: `参考视频数量超出模型上限（最多 ${ms.videoRefMax} 个）`,
+      reason: 'too_many_video_refs'
+    };
+  }
+  if (imgCount && ms.imageRefMax === 0) {
+    return {
+      ok: false,
+      error: '当前模式不接受参考图片，请调整素材或改选其他模式',
+      reason: 'image_ref_unsupported'
+    };
+  }
+  // 引用总数与模型要求
+  if (ms.refsMin && refs.length && refs.length < ms.refsMin) {
+    return {
+      ok: false,
+      error: `当前模型至少需要 ${ms.refsMin} 个参考素材，当前只有 ${refs.length} 个`,
+      reason: 'too_few_refs'
+    };
+  }
+  if (ms.refsMax && refs.length > ms.refsMax) {
+    return {
+      ok: false,
+      error: `参考素材数量超出模型上限（最多 ${ms.refsMax} 个，当前 ${refs.length} 个）`,
+      reason: 'too_many_refs'
+    };
+  }
+  return { ok: true };
 }
 
 // 报价草稿节点状态（单例草稿节点，参数变化时 edit 复用，避免画布堆满空节点）
@@ -453,13 +642,19 @@ function isVipDenied(r) {
     || r.json?.error?.code === 5006;
 }
 
+// 「分辨率要 VIP」和「模型要 VIP」是两种不同问题：前者换低分辨率即可，后者必须换模型
+function isResolutionVip(r) {
+  const detail = JSON.stringify(r.json?.error || {}) + '\n' + (r.stderr || '');
+  return /selected resolution requires VIP|resolution requires VIP/i.test(detail);
+}
+
 async function deleteDraftNode(projectId, nodeId) {
   try {
     const updateId = crypto.randomUUID();
-    const c = await runCli(['node', 'delete', 'confirm', '--project-id', projectId, '--node-id', nodeId, '--update-id', updateId, '--non-interactive', '--format', 'json']);
+    const c = await runCliStable(['node', 'delete', 'confirm', '--project-id', projectId, '--node-id', nodeId, '--update-id', updateId, '--non-interactive', '--format', 'json']);
     const token = c.json?.data?.deleteConfirmationToken;
     if (!token) return false;
-    const d = await runCli(['node', 'delete', '--project-id', projectId, '--node-id', nodeId, '--update-id', updateId, '--delete-token', token, '--non-interactive', '--format', 'json']);
+    const d = await runCliStable(['node', 'delete', '--project-id', projectId, '--node-id', nodeId, '--update-id', updateId, '--delete-token', token, '--non-interactive', '--format', 'json']);
     return d.json?.ok === true;
   } catch { return false; }
 }
@@ -545,7 +740,9 @@ async function quoteVideo(body) {
     }
 
     // 每次报价都新建独立草稿节点：复用同一节点改模型会沿用旧模型/旧权益，导致非会员模型报出假报价
-    const createRes = await runCli(quoteArgs(params, projectId, null));
+    const qa = quoteArgs(params, projectId, null);
+    const createRes = await runCliStable(qa);
+    console.error('[quote] args=' + JSON.stringify(qa) + ' code=' + createRes.code + ' out=' + String(createRes.stdout || '').slice(0, 300) + ' err=' + String(createRes.stderr || '').slice(0, 300) + ' json=' + JSON.stringify(createRes.json?.error || null));
     if (createRes.json?.ok === false) {
       if (isVipDenied(createRes)) return vipQuote(createRes, params);
       return { ok: false, error: cleanErr(createRes), reason: createRes.json?.error?.reason || null };
@@ -559,7 +756,7 @@ async function quoteVideo(body) {
       let adjustedResolution = null;
       let q = null;
       for (let attempt = 0; attempt < 3; attempt++) {
-        q = await runCli(['node', 'quote', '--project-id', projectId, '--node-id', nodeId, '--non-interactive', '--format', 'json']);
+        q = await runCliStable(['node', 'quote', '--project-id', projectId, '--node-id', nodeId, '--non-interactive', '--format', 'json']);
         const inlineDiff = q.json?.data?.items?.[0]?.generationDiff || [];
         for (const d of inlineDiff) {
           const fp = String(d.fieldPath || '');
@@ -575,7 +772,7 @@ async function quoteVideo(body) {
             if (/resolution/i.test(fp) && d.to && d.to !== cur.resolution) { cur.resolution = d.to; adjustedResolution = d.to; changed = true; }
           }
           if (!changed) break;
-          const ed = await runCli(quoteArgs(cur, projectId, nodeId));
+          const ed = await runCliStable(quoteArgs(cur, projectId, nodeId));
           if (ed.json?.ok === false) {
             if (isVipDenied(ed)) return vipQuote(ed, params);
             return { ok: false, error: cleanErr(ed), reason: ed.json?.error?.reason || null };
@@ -607,10 +804,24 @@ async function quoteVideo(body) {
 }
 
 function vipQuote(r, params) {
+  // 分辨率 VIP：可换更低分辨率，不必让用户以为整个模型都用不了
+  if (isResolutionVip(r)) {
+    return {
+      ok: false,
+      vipRequired: true,
+      resolutionVip: true,
+      credits: null,
+      error: '当前分辨率需要 VIP 会员，可改用更低分辨率（如 480p）后重试（本次未扣费）',
+      reason: r.json?.error?.reason || 'generation_vip_required',
+      model: params.model,
+      resolution: params.resolution
+    };
+  }
   const msg = friendlyErrorText(r.json?.error?.message || cleanErr(r));
   return {
     ok: false,
     vipRequired: true,
+    resolutionVip: false,
     credits: null,
     error: msg,
     reason: r.json?.error?.reason || 'generation_vip_required',
@@ -790,8 +1001,8 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/account' && req.method === 'GET') {
       const [acct, st] = await Promise.all([
-        runCli(['auth', 'account', '--format', 'json'], 15000),
-        runCli(['auth', 'status', '--format', 'json'], 15000)
+        runCliStable(['auth', 'account', '--format', 'json'], 15000),
+        runCliStable(['auth', 'status', '--format', 'json'], 15000)
       ]);
       const err = acct.json?.ok === false ? cleanErr(acct) : (acct.error || st.error || null);
       return send(res, 200, { ok: true, account: acct.json?.data || null, status: st.json?.data || null, error: err });
@@ -803,7 +1014,8 @@ const server = http.createServer(async (req, res) => {
       if (authSwitchTask && authSwitchTask.state === 'waiting' && authSwitchTask.child) {
         try { authSwitchTask.child.kill(); } catch {}
       }
-      const r = await runCli(['auth', 'login', '--force', '--no-browser', '--non-interactive', '--format', 'json'], 25000);
+      // 走隔离桥进程发起授权：服务进程内直接 spawn 该 CLI 会返回空退出码 5
+      const r = await runCliIsolated(['auth', 'login', '--force', '--no-browser', '--non-interactive', '--format', 'json'], 25000);
       if (!r.json || r.json.ok !== true) {
         return send(res, 200, { ok: false, error: cleanErr(r) || r.error || '发起登录授权失败' });
       }
@@ -819,7 +1031,7 @@ const server = http.createServer(async (req, res) => {
       authSwitchTask = { deviceCode: dc, state: 'waiting', error: null, account: null, projectId: null, child: null, startedAt: Date.now() };
 
       const args = ['auth', 'wait', '--device-code', dc, '--timeout', '10m', '--non-interactive', '--format', 'json'];
-      const child = spawn(CLI, args, { windowsHide: true, cwd: ROOT });
+      const child = spawn(process.execPath, [CLI_BRIDGE, JSON.stringify(args)], { windowsHide: true, cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
       authSwitchTask.child = child;
       let out = '', err = '';
       child.stdout.on('data', b => { out += b.toString('utf8'); });
@@ -894,6 +1106,10 @@ const server = http.createServer(async (req, res) => {
       else if (mode === 'm2v') refs = [...imgs.slice(0, ms.imageRefMax || imgs.length), ...(vid ? [vid] : [])];
       else refs = [];
 
+      // ---- 本地预检：能在本地判定的参数问题不要白跑即梦 CLI ----
+      const pre = preflightRefs({ mode, ms, imgs, vid, refs });
+      if (!pre.ok) return send(res, 200, { ok: false, ...pre, mode, model, quoteMode: mode });
+
       let duration = body.duration ? Number(body.duration) : null;
       if (body.durationManual && duration && ms?.duration) {
         duration = cloneEngine.clampDuration(ms.duration, duration);
@@ -902,11 +1118,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (!duration && ms.duration) duration = ms.duration.min ?? null;
 
+      // 分辨率大小写需与模型目录一致（如 720p vs 720P），否则即梦会判参数非法
+      const wantRes = body.resolution || ms.resolution?.[0] || '';
+      const resHit = (ms.resolution || []).find(r => String(r).toLowerCase() === String(wantRes).toLowerCase());
+
       const r = await quoteVideo({
         projectId: body.projectId || null,
         mode, model,
         ratio: body.ratio || ms.ratio?.[0] || '',
-        resolution: body.resolution || ms.resolution?.[0] || '',
+        resolution: resHit || wantRes,
         duration,
         prompt: body.prompt || '',
         refs,
@@ -1319,7 +1539,7 @@ const server = http.createServer(async (req, res) => {
         '--resolution', resolution, '--submit-id', submitId, '--wait', '--timeout', '3m', '--interval', '2s',
         '--non-interactive', '--format', 'json'];
       if (creditCeiling != null) args.push('--credit-ceiling', String(creditCeiling));
-      const r = await runCli(args);
+      const r = await runCliStable(args);
       const data = r.json?.data || {};
       const item = (data.items && data.items[0]) || {};
       const quote = extractQuote(r);
@@ -1346,15 +1566,13 @@ const server = http.createServer(async (req, res) => {
         else if (dl.json?.ok === false) { /* 下载失败不影响节点生成 */ }
       }
       const credits = Number(data.totalMaxCredits ?? item.authorizedCredits ?? 0) || 0;
+      // 深度捕捉是生成前的中间步骤，不写入任务历史（用户要求历史里只留正式生成任务）
       const job = {
         id: sid, createdAt: new Date().toISOString(), projectId, feature: 'depth', mode: 'depth', model: 'depth-capture',
         ratio: null, duration: null, resolution, prompt: '', refs: [], sourceNodeId: nodeId, depthNodeId,
         credits: credits || 0, creditsEstimated: false, creditCeiling: null, account: body.accountName || null,
         submitId: sid, status: failed ? 'failed' : 'done', outputFile, error: failed ? (item.error || data.error || '深度提取失败') : null
       };
-      const jobs = getJobs();
-      jobs.unshift(job);
-      setJobs(jobs.slice(0, 100));
       if (failed) return send(res, 200, { ok: false, error: job.error, submitId: sid, depthNodeId, job });
       return send(res, 200, { ok: true, submitId: sid, depthNodeId, outputFile, credits, job });
     }
@@ -1373,7 +1591,7 @@ const server = http.createServer(async (req, res) => {
       fs.writeFileSync(localPath, filePart.data);
       const canvas = await ensureCanvas(projectId || null);
       const args = ['resource', 'upload', '--project-id', canvas.projectId, '--file', localPath, '--type', type, '--as-node', '--non-interactive', '--format', 'json'];
-      const r = await runCli(args);
+      const r = await runCliStable(args);
       if (!r.json || r.json.ok !== true || !(r.json.data && r.json.data.nodeId)) return send(res, 400, { ok: false, error: cleanErr(r) || r.error || '素材上传未返回节点 ID' });
       const d = r.json?.data || {};
       return send(res, 200, {
@@ -1467,13 +1685,16 @@ const server = http.createServer(async (req, res) => {
         if (creditCeiling != null) args.push('--credit-ceiling', String(creditCeiling));
       }
 
-      const r = await runCli(args, 180000);
+      const r = await runCliStable(args, 180000);
       if (r.code === 124) return send(res, 200, { ok: false, error: '生成请求超时（3 分钟），请检查网络或即梦 CLI 状态后重试', job: null });
       const quote = extractQuote(r);
       const approvalNeeded = isApprovalNeeded(r);
       const sid = extractSubmission(r) || submitId;
       const creditsEstimate = extractCreditsFromData(r.json?.data)
         ?? (quote?.credits != null && Number(quote.credits) >= 0 ? Number(quote.credits) : (creditCeiling != null ? creditCeiling : null));
+      // 深度捕捉是本次生成的前置步骤，其积分要并入同一条任务的消耗，避免账目对不上
+      const depthCredits = Number(body.depthCredits) > 0 ? Number(body.depthCredits) : 0;
+      const totalCredits = creditsEstimate != null ? Number(creditsEstimate) + depthCredits : (depthCredits || null);
 
       const job = {
         id: sid,
@@ -1494,10 +1715,12 @@ const server = http.createServer(async (req, res) => {
         imageLimit: imageLimit || null,
         truncatedImages,
         sourceNodeId: isSwapMode ? effectiveSourceNodeId : (body.sourceNodeId || null),
+        depthNodeId: body.depthNodeId || null,
+        depthCredits: depthCredits || null,
         submitId: sid,
         status: approvalNeeded ? 'needs_approval' : (r.json?.ok === false ? 'failed' : 'submitted'),
         quote: approvalNeeded ? quote : null,
-        credits: creditsEstimate,
+        credits: totalCredits,
         creditsEstimated: creditsEstimate != null,
         creditCeiling: creditCeiling != null ? creditCeiling : (quote?.minimumCreditCeiling ?? null),
         account: body.accountName || null,
@@ -1510,7 +1733,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/jobs' && req.method === 'GET') {
-      return send(res, 200, { ok: true, jobs: getJobs() });
+      // 深度捕捉是生成前的中间步骤，不出现在任务历史里
+      return send(res, 200, { ok: true, jobs: getJobs().filter(j => j.feature !== 'depth') });
     }
 
     // 从历史任务的画布节点恢复当时使用的参考视频与参考图片（本地缓存优先，缺失则从即梦云端下载）
@@ -1591,7 +1815,7 @@ const server = http.createServer(async (req, res) => {
       const job = jobs.find(j => j.submitId === sid || j.id === sid);
       const waitArgs = ['operation', 'wait', sid, '--timeout', '0', '--format', 'json'];
       if (job?.projectId) waitArgs.push('--project-id', job.projectId);
-      const r = await runCli(waitArgs);
+      const r = await runCliStable(waitArgs, 60000);
       const d = r.json?.data || {};
       let downloaded = job?.outputFile || null;
       let resourceIds = d.resourceIds || d.resources?.map(x => x.resourceId) || d.items?.map(x => x.resourceId).filter(Boolean) || (d.resourceId ? [d.resourceId] : []);
@@ -1631,4 +1855,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`左西视频工作台 v${APP_VERSION} 已启动: http://${HOST}:${PORT}`);
+  // 启动即预热模型目录：CLI 在本机的首次调用最稳定，之后可能连续失败
+  primeModelsCache().catch(() => {});
 });

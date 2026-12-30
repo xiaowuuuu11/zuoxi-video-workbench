@@ -11,7 +11,7 @@ const clone = {
   durationManual: false,
   imageLimit: 2,
   useDepth: true,
-  depth: { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null },
+  depth: { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null, credits: 0 },
   busy: false,
   briefTimer: null
 };
@@ -77,10 +77,34 @@ function cloneSpecInfo() {
 function cloneResolution() {
   const { ms } = cloneSpecInfo();
   const opts = (ms?.resolution || []).filter(Boolean);
+  if (!opts.length) return state.config.featureClone?.defaultResolution || '720p';
+  // 非会员：避开需要 VIP 的分辨率档位，直接用可用的最高档
+  const vipRes = (ms.vipResolutions || []).map(r => String(r).toLowerCase());
+  const free = opts.filter(r => !vipRes.includes(String(r).toLowerCase()));
+  const pool = free.length ? free : opts;
   const want = state.config.featureClone?.defaultResolution || '720p';
-  if (opts.includes(want)) return want;
-  if (opts.includes('480p')) return '480p';
-  return opts[0] || want;
+  if (pool.includes(want)) return want;
+  const wantHit = pool.find(r => String(r).toLowerCase() === String(want).toLowerCase());
+  if (wantHit) return wantHit;
+  const low = pool.find(r => String(r).toLowerCase() === '480p');
+  if (low) return low;
+  return pool[0];
+}
+
+// 分辨率需要 VIP 时：自动切到该模型可用的免费档位并重新报价
+function offerLowerResolution(result) {
+  const { ms } = cloneSpecInfo();
+  if (!ms) return;
+  const cur = cloneResolution();
+  const vipRes = (ms.vipResolutions || []).map(r => String(r).toLowerCase());
+  const free = (ms.resolution || []).filter(r => !vipRes.includes(String(r).toLowerCase()));
+  if (!free.length) return;
+  const alt = free.find(r => String(r).toLowerCase() !== String(cur).toLowerCase());
+  if (!alt) return;
+  state.config.featureClone = state.config.featureClone || {};
+  state.config.featureClone.defaultResolution = alt;
+  toast(`「${cur}」需要 VIP，已自动切换到 ${alt} 并重新报价`, 'error');
+  scheduleCloneQuote(150);
 }
 
 function capForMode(ms, uiMode) {
@@ -435,18 +459,25 @@ function renderCloneModels() {
   }
   sel.innerHTML = html || ('<option value="">' + (state.modelError ? '模型加载失败（点下拉重试）' : '无可用模型') + '</option>');
 
-  // 选择优先级：保留原选择（含模式）；非会员优先 Seedance 1.0 Fast 首帧；会员优先配置的默认模型
+  // 选择优先级：保留原选择（含模式）；非会员优先「实测非会员可用」的模型；会员优先配置的默认模型
   const opts = [...sel.options].filter(o => o.value);
   let target = prevKey ? opts.find(o => o.dataset.key === prevKey) || null : null;
   if (!target) {
     const def = fc.defaultModel || 'seedance_2.0_mini';
-    target = opts.find(o => o.value === def && o.dataset.mode === 'm2v') || opts.find(o => o.value === def) || null;
-    if (!target) {
-      if (!vip) {
-        target = opts.find(o => o.value === 'seedance_pro_fast' && o.dataset.mode === 'first_last_frame') || opts.find(o => o.dataset.mode === 'first_last_frame') || opts[0] || null;
-      } else {
-        target = opts.find(o => o.dataset.mode === 'm2v') || opts[0] || null;
-      }
+    if (vip) {
+      target = opts.find(o => o.value === def && o.dataset.mode === 'm2v') || opts.find(o => o.value === def) || null;
+    } else {
+      // 非会员：m2v 多模态普遍需要 VIP，优先选带免费分辨率档位的模型
+      const freeOk = opts.filter(o => {
+        const m = state.models.find(x => x.model === o.value);
+        const md = m ? (o.dataset.mode === 'first_last_frame' ? m.flf : o.dataset.mode === 'object_swap' ? m.recreate : m.m2v) : null;
+        return md && (md.freeResolutions || []).length > 0;
+      });
+      target = freeOk.find(o => o.value === 'seedance_pro_fast' && o.dataset.mode === 'first_last_frame')
+        || freeOk.find(o => o.value === def)
+        || freeOk[0]
+        || opts.find(o => o.dataset.mode === 'first_last_frame')
+        || opts[0] || null;
     }
   }
   if (target) sel.selectedIndex = Array.prototype.indexOf.call(sel.options, target);
@@ -591,9 +622,9 @@ async function cloneUploadAsset(kind, file) {
         updateCloneCapacity();
       };
       probe.src = r.localUrl;
-      // 勾选了「深度视频作为动作参考」→ 自动用即梦深度捕捉提取，提取完成后提交才真正传深度视频
-      if ($c('chkCloneUseDepth').checked) cloneDepthExtract();
-      else renderCloneDepthStatus();
+      // 深度视频不在上传时提取：改为点击「开始生成」时按需生成，
+      // 避免用户在还没决定生成时就白等一次深度捕捉
+      renderCloneDepthStatus();
     } else {
       clone.images.push(r);
       clone.analysis = null;
@@ -634,7 +665,7 @@ let cloneDepthSeq = 0; // 切换视频后让旧的提取结果失效
 function resetCloneDepth() {
   if (clone.depth.timer) { clearInterval(clone.depth.timer); clone.depth.timer = null; }
   cloneDepthSeq++;
-  clone.depth = { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null };
+  clone.depth = { status: 'idle', submitId: null, nodeId: null, outputFile: null, error: null, timer: null, resolution: null, credits: 0 };
   $c('cloneDepthPanel').classList.add('hidden');
   $c('cloneDepthVideo').removeAttribute('src');
   $c('cloneDepthMeta').textContent = '';
@@ -661,25 +692,25 @@ function renderCloneDepthStatus() {
   const checked = !!$c('chkCloneUseDepth')?.checked;
   if (cloneUseDepth()) {
     st.className = 'clone-depth-status done';
-    st.textContent = '已用即梦深度捕捉生成 · 提交时传入：深度视频';
+    st.textContent = '深度视频已就绪 · 提交时传入：深度视频 + 参考图';
   } else if (!checked) {
     st.className = 'clone-depth-status';
     st.textContent = '未勾选 · 提交时传入：原视频';
   } else if (!clone.video?.nodeId) {
     st.className = 'clone-depth-status';
-    st.textContent = '上传参考视频后自动用即梦深度捕捉提取';
+    st.textContent = '勾选后，点「开始生成」时会自动生成深度视频';
   } else if (clone.depth.status === 'error') {
     st.className = 'clone-depth-status error';
     st.textContent = '深度捕捉失败 · 提交时会传原视频，可点左侧重试';
   } else {
     st.className = 'clone-depth-status';
-    st.textContent = '点左侧或用即梦深度捕捉提取 · 未就绪前提交会传原视频';
+    st.textContent = '将在点击「开始生成」时自动生成深度视频（本次生成前不额外消耗）';
   }
 }
 
 async function cloneDepthExtract() {
-  if (!clone.video?.nodeId) return toast('请先上传参考视频', 'error');
-  if (clone.depth.status === 'running') return;
+  if (!clone.video?.nodeId) { toast('请先上传参考视频', 'error'); return false; }
+  if (clone.depth.status === 'running') return false;
   const forNode = clone.video.nodeId;
   const seq = ++cloneDepthSeq;
   const btn = $c('btnCloneDepth');
@@ -698,12 +729,13 @@ async function cloneDepthExtract() {
       resolution: state.config.featureClone?.depthResolution || '480p',
       accountName: state.account?.displayName || null
     }, { timeoutMs: 220000 });
-    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return; // 已换视频，丢弃旧结果
+    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return false; // 已换视频，丢弃旧结果
     if (!r.ok) throw new Error(r.error || '深度提取失败');
     clone.depth.status = 'done';
     clone.depth.submitId = r.submitId || null;
     clone.depth.nodeId = r.depthNodeId || null;
     clone.depth.outputFile = r.outputFile || null;
+    clone.depth.credits = r.credits || 0;
     clone.depth.resolution = state.config.featureClone?.depthResolution || '480p';
     btn.disabled = false;
     btn.textContent = '重新提取深度';
@@ -714,10 +746,14 @@ async function cloneDepthExtract() {
     }
     renderCloneDepthStatus();
     toast('深度视频已生成（即梦深度捕捉）', 'success');
-    if (clone.analysis) cloneGeneratePrompt().catch(() => {});
+    // 深度视频就绪后重写提示词，让提示词里的深度说明与实际提交一致
+    if (clone.analysis) {
+      try { await cloneGeneratePrompt(); } catch (e) { /* 提示词生成失败不阻断提交 */ }
+    }
     scheduleCloneQuote(200);
+    return true;
   } catch (e) {
-    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return;
+    if (seq !== cloneDepthSeq || clone.video?.nodeId !== forNode) return false;
     clone.depth.status = 'error';
     clone.depth.error = e.message;
     btn.disabled = false;
@@ -725,57 +761,70 @@ async function cloneDepthExtract() {
     st.className = 'clone-depth-status error';
     st.textContent = '深度捕捉失败：' + e.message + ' · 提交会传原视频';
     toast('深度捕捉失败：' + e.message, 'error');
+    return false;
   }
 }
 
 /* ---------- 素材分析（豆包看图 + 本地规则） ---------- */
 function renderCloneAnalysis(data) {
   const panel = $c('cloneAnalysisPanel');
+  if (!panel) return;
   const s = data.summary || {};
   const usageEntries = Object.entries(s.usageDistribution || {});
   const usageLabels = s.usageLabels || {};
   const fromDoubao = !!clone.visionInfo?.used;
   const chips = usageEntries.map(([k, v]) => `<span class="type-chip usage">${esc(usageLabels[k] || k)} ×${v}</span>`).join('');
+  const chipsText = usageEntries.map(([k, n]) => `${esc(usageLabels[k] || k)}×${n}`).join(' · ');
   const v = data.video || {};
   const shots = Array.isArray(v.shots) ? v.shots : [];
   const shotHtml = shots.length
-    ? `<div class="story-board"><div class="analysis-line"><b>参考视频分镜（豆包识别）</b>${v.summary ? '：' + esc(v.summary) : ''}</div>
+    ? `<div class="story-board"><div class="story-board-title">参考视频分镜${v.summary ? ' · ' + esc(v.summary) : ''}</div>
         <ol class="shot-list">${shots.map(sh => `<li><span class="shot-time">${sc_sec(sh.start)}-${sc_sec(sh.end)}s</span><span class="shot-body">${esc(sh.action || '')}${sh.camera ? `<em>镜头：${esc(sh.camera)}</em>` : ''}${sh.transition && sh.transition !== '无' ? `<em>转场：${esc(sh.transition)}</em>` : ''}</span></li>`).join('')}</ol>
         ${v.pace ? `<div class="analysis-line">节奏：${esc(v.pace)}</div>` : ''}</div>`
     : '';
   const byUrl = {};
   for (const im of (data.images || [])) if (im.url) byUrl[im.url] = im;
+  const summaryText = `已识别 ${s.validCount ?? clone.images.length} 张参考图${chipsText ? ' · ' + chipsText : ''}${shots.length ? ` · ${shots.length} 段分镜` : ''}`;
+  const srcText = fromDoubao ? `豆包视觉 · ${esc(clone.visionInfo?.model || '')}` : '豆包结果未生效';
 
+  panel.classList.remove('open');
   panel.innerHTML = `
-    <div class="analysis-summary">
-      <div class="analysis-title">素材分析 · 共 ${s.validCount ?? 0} 张参考图
-        <span class="src-badge ${fromDoubao ? 'ai' : ''}">${fromDoubao ? `豆包视觉 · ${esc((clone.visionInfo && clone.visionInfo.model) || '')}` : (clone.visionError ? '豆包结果未生效' : '豆包结果未生效')}</span>
+    <button class="analysis-toggle" type="button" id="btnAnalysisToggle" aria-expanded="false">
+      <span class="at-icon">✦</span>
+      <span class="at-main">素材识别<span class="at-sub">${summaryText}</span></span>
+      <span class="src-badge ${fromDoubao ? 'ai' : ''}">${srcText}</span>
+      <span class="at-arrow">▾</span>
+    </button>
+    <div class="analysis-detail">
+      <div class="analysis-brief">
+        <span class="analysis-title">角色分工</span>
+        <span class="analysis-line" style="margin:0">${esc(s.planDesc || '-')}</span>
+        ${chips}
       </div>
-      <div class="analysis-chips">${chips || '<span class="type-chip">无</span>'}</div>
-      <div class="analysis-line">角色分工：<b>${esc(s.planDesc || '-')}</b></div>
       ${s.tone ? `<div class="analysis-line">整体色调：${esc(s.tone)}</div>` : ''}
       ${data.visionError ? `<div class="analysis-line warn">豆包未生效：${esc(data.visionError)}</div>` : ''}
       ${(s.groups || []).length > 1 ? `<div class="analysis-line">同系列分组：${(s.groups || []).map(g => `第${g.index}组（${g.count}张）`).join('；')}</div>` : ''}
       ${(v.duration || v.summary) ? `<div class="analysis-line"><b>参考视频</b>：${v.duration ? `约 ${Number(v.duration).toFixed(1)} 秒` : ''}${v.scene ? ` · 场景：${esc(v.scene)}` : ''}${clone.visionInfo?.frameCount ? ` · 已抽 ${clone.visionInfo.frameCount} 帧交豆包识别` : ''}</div>` : ''}
+      <div class="analysis-img-grid">
+        ${clone.images.map((im, i) => {
+          const a = byUrl[im.localUrl];
+          const desc = a ? [a.visionSubject && `主体：${a.visionSubject}`, a.outfit && `服装：${a.outfit}`, a.scene && `场景：${a.scene}`].filter(Boolean).join(' · ') : '未识别';
+          const label = a ? (a.usageLabel || a.type) : '未识别';
+          return `<div class="analysis-img-card">
+            <img src="${esc(im.localUrl)}" alt="" />
+            <div class="analysis-img-meta">
+              <div class="analysis-img-name">${i + 1}. ${esc(im.fileName)} <span class="usage-tag">${esc(label)}</span></div>
+              <div class="analysis-img-sub" title="${esc(desc)}">${esc(desc)}</div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
       ${shotHtml}
-    </div>
-    <div class="analysis-list">
-      ${clone.images.map((im, i) => {
-        const a = byUrl[im.localUrl];
-        if (!a) return `<div class="analysis-item"><img src="${esc(im.localUrl)}" alt="" /><div class="analysis-item-body"><div class="analysis-item-name">${i + 1}. ${esc(im.fileName)}</div><div class="analysis-item-type">未识别</div></div></div>`;
-        return `<div class="analysis-item">
-          <img src="${esc(im.localUrl)}" alt="" />
-          <div class="analysis-item-body">
-            <div class="analysis-item-name">${i + 1}. ${esc(im.fileName)} <span class="usage-tag">${esc(a.usageLabel || a.type)}</span></div>
-            <div class="analysis-item-type">${a.analysisSource === 'doubao' ? ' · 豆包识别' : ' · 豆包未识别（请重试分析）'}</div>
-            ${a.visionSubject ? `<div class="analysis-item-sub">主体：${esc(a.visionSubject)}</div>` : ''}
-            ${a.outfit ? `<div class="analysis-item-sub">服装/配饰：${esc(a.outfit)}</div>` : ''}
-            ${a.scene ? `<div class="analysis-item-sub">场景：${esc(a.scene)}</div>` : ''}
-            <div class="analysis-item-sub">${esc(a.role || '')}${a.tone ? ' · ' + esc(a.tone) : ''}</div>
-          </div>
-        </div>`;
-      }).join('')}
     </div>`;
+  $c('btnAnalysisToggle')?.addEventListener('click', () => {
+    const open = panel.classList.toggle('open');
+    $c('btnAnalysisToggle')?.setAttribute('aria-expanded', String(open));
+  });
   panel.classList.remove('hidden');
 }
 
@@ -799,9 +848,8 @@ async function cloneAnalyzeAndPrompt() {
     const msg = '请先填写豆包 API Key，保存并测试连接';
     if (warnEl) { warnEl.textContent = msg; warnEl.classList.remove('hidden'); }
     $c('visionNeedKeyBar')?.classList.remove('hidden');
-    const vs = $c('visionState');
-    if (vs) { vs.textContent = '未配置（需填 Key 与视觉模型）'; vs.className = 'hint warn'; }
-    $c('visionCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setVisionState(false, '未配置 · 点此设置');
+    jumpToVisionSettings();
     setTimeout(() => { $c('visionKey')?.focus(); }, 350);
     toast('请先配置豆包视觉 API Key 与模型，再执行看图分析', 'error');
     return;
@@ -886,6 +934,13 @@ async function cloneGeneratePrompt() {
   return r;
 }
 
+function autoSizeClonePrompt() {
+  const el = $c('clonePrompt');
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(360, Math.max(150, el.scrollHeight)) + 'px';
+}
+
 function updateClonePromptLimit() {
   const len = $c('clonePrompt').value.length;
   $c('cloneCharCount').textContent = len + ' 字';
@@ -898,6 +953,7 @@ function updateClonePromptLimit() {
   } else {
     warn.classList.add('hidden');
   }
+  autoSizeClonePrompt();
 }
 
 /* ---------- 实时积分报价 ---------- */
@@ -939,19 +995,14 @@ async function submitClone(creditCeiling = null, submitId = null) {
   if (uiMode === 'object_swap' && preQuote?.preflightBlocked) {
     return toast(preQuote.error || '原片未通过即梦复刻预检，请更换原片', 'error');
   }
-  // 明确告知：勾选了深度参考但深度视频未就绪时，避免「以为传了深度视频、其实传了原视频」
-  if (uiMode === 'm2v' && $c('chkCloneUseDepth').checked) {
+  // 深度参考：不再在上传时提前提取，改为点击「开始生成」时按需生成，
+  // 生成完成后把深度视频 + 参考图 + 提示词一起提交给模型
+  if (uiMode === 'm2v' && $c('chkCloneUseDepth').checked && !clone.depth.nodeId) {
     if (clone.depth.status === 'running') {
-      return toast('深度视频还在用即梦深度捕捉提取中，请稍候再提交', 'error');
+      return toast('深度视频正在生成中，请稍候再提交', 'error');
     }
-    if (!clone.depth.nodeId) {
-      const go = await wbConfirm({
-        title: '深度视频还没准备好',
-        body: '现在提交会使用<b>原视频</b>作为动作参考。可以取消后先点「提取深度视频」（即梦深度捕捉）。',
-        okText: '仍用原视频提交'
-      });
-      if (!go) return;
-    }
+    const ok = await cloneDepthExtract();
+    if (!ok) return;
   }
   const payload = {
     feature: 'clone',
@@ -974,6 +1025,8 @@ async function submitClone(creditCeiling = null, submitId = null) {
     },
     analysisSummary: clone.analysis?.summary || null,
     useDepth: uiMode === 'm2v' && cloneUseDepth(),
+    depthNodeId: cloneUseDepth() ? clone.depth.nodeId : null,
+    depthCredits: cloneUseDepth() ? (clone.depth.credits || 0) : 0,
     projectId: state.projectId,
     creditCeiling: creditCeiling != null && creditCeiling !== '' ? Number(creditCeiling) : null,
     accountName: state.account?.displayName || null,
@@ -1099,7 +1152,21 @@ function showCloneResult(job, data = null) {
     (job.outputFile ? `<div class="result-actions"><a class="btn btn-soft btn-sm" href="${esc(job.outputFile)}" download>保存成片</a></div>` : '');
 }
 
-/* ---------- 豆包视觉设置 ---------- */
+/* ---------- 豆包视觉设置（独立在「账号与画布」页） ---------- */
+function setVisionState(ready, text) {
+  const label = $c('visionState');
+  if (label) label.textContent = text;
+  const chip = $c('btnVisionJump');
+  if (chip) chip.className = 'vision-state-chip ' + (ready ? 'ready' : 'warn');
+  const mirror = $c('visionStateMirror');
+  if (mirror) { mirror.textContent = text; mirror.className = 'hint ' + (ready ? 'ok' : 'warn'); }
+}
+
+function jumpToVisionSettings() {
+  document.querySelector('.nav-item[data-view="account"]')?.click();
+  setTimeout(() => { $c('visionCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 120);
+}
+
 async function loadVisionUI() {
   try {
     const r = await api('/api/vision');
@@ -1108,8 +1175,7 @@ async function loadVisionUI() {
     $c('visionModel').value = c.model || 'doubao-seed-2-1-turbo-260628';
     $c('visionKey').value = '';
     $c('visionKey').placeholder = c.hasKey ? '已保存（留空则不修改）' : 'API Key';
-    $c('visionState').textContent = r.ready ? `已就绪 · ${c.model}` : '未配置（需填 Key 与视觉模型）';
-    $c('visionState').className = 'hint ' + (r.ready ? 'ok' : 'warn');
+    setVisionState(r.ready, r.ready ? `已就绪 · ${c.model}` : '未配置 · 点此设置');
     $c('visionNeedKeyBar')?.classList.toggle('hidden', !!r.ready);
     const guide = $c('visionGuide');
     if (guide && r.ready) {
@@ -1121,7 +1187,7 @@ async function loadVisionUI() {
       state.config.featureClone.vision = { enabled: !!c.enabled, baseUrl: c.baseUrl || '', model: c.model || '', hasKey: !!c.hasKey };
     }
   } catch (e) {
-    $c('visionState').textContent = '读取失败';
+    setVisionState(false, '读取失败');
   }
 }
 
@@ -1284,6 +1350,7 @@ function bindCloneEvents() {
 
   $c('btnVisionSave').addEventListener('click', saveVisionUI);
   $c('btnVisionTest').addEventListener('click', testVisionUI);
+  $c('btnVisionJump')?.addEventListener('click', jumpToVisionSettings);
   $c('btnVisionGuideToggle')?.addEventListener('click', () => {
     const guide = $c('visionGuide');
     const collapsed = guide.classList.toggle('collapsed');

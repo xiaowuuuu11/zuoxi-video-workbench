@@ -27,8 +27,9 @@ const state = {
 
 /* ---------- 基础工具 ---------- */
 async function api(path, opts = {}) {
+  const limitMs = Number(opts.timeoutMs) || 25000;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), Number(opts.timeoutMs) || 25000);
+  const timer = setTimeout(() => ctrl.abort(), limitMs);
   try {
     const r = await fetch(path, Object.assign({}, opts, { signal: ctrl.signal }));
     let data;
@@ -36,7 +37,7 @@ async function api(path, opts = {}) {
     if (!r.ok || data.ok === false) throw new Error(data.error || '请求失败');
     return data;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('请求超时（25 秒）');
+    if (e.name === 'AbortError') throw new Error(`请求超时（${Math.max(1, Math.round(limitMs / 1000))} 秒）`);
     throw e;
   } finally { clearTimeout(timer); }
 }
@@ -165,22 +166,42 @@ async function loadModels(silent) {
 }
 
 let accountRetryTimer = null;
+// 会员状态判定：CLI 的 isVip 是可选字段，字段缺失不能直接当成"非会员"；
+// 同时兼容只有会员档位/到期时间、或 isVip 与档位不一致的情况。
+function accountVipInfo(a) {
+  const acct = a || {};
+  const lvl = String(acct.vipLevel || '').trim();
+  const lvlNorm = lvl && !/^(none|free|0|null)$/i.test(lvl) ? lvl : '';
+  const expMs = acct.vipLevelExpiresAt ? new Date(acct.vipLevelExpiresAt).getTime() : NaN;
+  const expActive = Number.isFinite(expMs) && expMs > Date.now();
+  if (acct.isVip === true) return { vip: true, known: true, text: '会员' + (lvlNorm ? ` · ${lvlNorm}` : '') };
+  if (expActive) return { vip: true, known: true, text: '会员' + (lvlNorm ? ` · ${lvlNorm}` : '') };
+  if (lvlNorm && acct.isVip !== false && !Number.isFinite(expMs)) return { vip: true, known: true, text: '会员 · ' + lvlNorm };
+  if (acct.isVip === false) return { vip: false, known: true, text: '非会员' };
+  return { vip: false, known: false, text: '未知（账号接口未返回会员字段，可点刷新）' };
+}
 function renderAccountDetail(r) {
   const a = (r && r.account) || state.account || {};
   const st = (r && r.status) || {};
   const logged = st.loggedIn ?? (state.account ? true : !!a.displayName);
+  const vipInfo = accountVipInfo(a);
+  const teams = Array.isArray(a.teamSpaceDiscovery?.teams) ? a.teamSpaceDiscovery.teams : [];
   const rows = [
     ['账号昵称', a.displayName || '-', false],
-    ['会员状态', a.isVip ? '会员' : '非会员', false],
+    ['账号 ID', a.userId != null ? String(a.userId) : '-', false],
+    ['会员状态', vipInfo.text + (teams.length ? `（团队空间 ${teams.length} 个）` : ''), false],
     ['可用积分', a.availableCredits ?? '-', false],
     ['登录状态', logged ? '已授权' : '未授权', false],
     ['区域 / 版本', `${st.region || 'cn'} / ${st.version || ''}`, false]
   ];
   if (state.accountError) {
     rows.push(['账号同步', '同步失败：' + esc(state.accountError) + ' <button class="link-btn" id="btnRetryAccount" type="button">重试</button>', true]);
+  } else {
+    rows.push(['账号同步', '会员与积分实时取自即梦 <button class="link-btn" id="btnRefreshAccount" type="button">刷新</button>', true]);
   }
   $('accountDetail').innerHTML = rows.map(([k, v, html]) => `<div class="kv-row"><span>${esc(k)}</span><span>${html ? v : esc(v)}</span></div>`).join('');
   $('btnRetryAccount')?.addEventListener('click', () => loadAccount());
+  $('btnRefreshAccount')?.addEventListener('click', () => loadAccount());
 }
 
 async function loadAccount(opts = {}) {
@@ -190,11 +211,20 @@ async function loadAccount(opts = {}) {
     const a = r.account || {};
     const logged = r.status?.loggedIn ?? !!a.displayName;
     state.accountError = r.error || '';
-    if (a.displayName || r.status?.loggedIn) {
+    if (a.displayName) {
       state.account = a;
       $('accountName').textContent = a.displayName || (logged ? '已登录' : '未登录');
       $('creditsText').textContent = (a.availableCredits ?? '--') + ' 积分';
       $('authDot').className = 'dot' + (logged ? ' on' : '');
+    } else if (r.status && r.status.loggedIn === false) {
+      // 已退出登录：清掉旧账号信息，避免把上一个账号的昵称/积分/会员状态留在界面上
+      state.account = null;
+      $('accountName').textContent = '未登录';
+      $('creditsText').textContent = '-- 积分';
+      $('authDot').className = 'dot';
+    } else {
+      // 登录有效但账号详情没取到：不要把旧账号数据当成新账号展示
+      state.accountError = state.accountError || '账号详情暂未返回（可能刚切换账号或接口波动），请点刷新';
     }
     renderAccountDetail(r);
     $('accountChip').title = state.accountError ? ('账号同步提示：' + state.accountError) : '即梦账号与剩余积分';
@@ -945,6 +975,14 @@ function bindEvents() {
     $('authSwitchStatus').textContent = isSwitch ? '正在发起新账号授权，请稍候…' : '正在发起授权，请稍候…';
     $('authSwitchCodeWrap').classList.add('hidden');
     $('authSwitchOpenLink').setAttribute('href', '#');
+    if (isSwitch) {
+      // 切换期间旧账号已失效：先清掉界面上的旧昵称与积分，避免把上一个账号的数据留在页面上
+      state.account = null;
+      $('accountName').textContent = '切换中…';
+      $('creditsText').textContent = '-- 积分';
+      $('authDot').className = 'dot';
+      renderAccountDetail(null);
+    }
     try {
       const r = await post(isSwitch ? '/api/auth/switch/start' : '/api/auth/login');
       if (r.directSuccess) {
@@ -970,6 +1008,9 @@ function bindEvents() {
             await loadAccount();
             await loadCanvas();
             await loadModels(true);
+            // 刚切换完成时即梦侧会员/积分可能延迟生效，稍后再同步一次
+            setTimeout(() => { loadAccount(); }, 1200);
+            setTimeout(() => { loadAccount(); }, 3500);
             toast((isSwitch ? '已切换到账号：' : '授权成功：') + (st.account?.displayName || '已登录账号'), 'success');
           } else if (st.state === 'error') {
             clearInterval(authSwitchTimer); authSwitchTimer = null;

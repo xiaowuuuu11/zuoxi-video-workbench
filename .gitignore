@@ -26,3 +26,10 @@ runtime/
 
 # 短剧 CLI 内置副本（随 Release zip 分发，不入库）
 bin/jimeng-novel/
+
+# 桌面端（Electron）构建产物
+desktop/node_modules/
+desktop/dist/
+desktop/builder.log
+desktop/electron-test.log
+desktop/package-lock.json

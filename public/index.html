@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>左西视频工作台</title>
+<title>小吴视频工作台</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png" />
 <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon-64.png" />
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
@@ -20,12 +20,6 @@
       <button class="icon-btn mobile-menu" id="mobileMenu" title="菜单">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
-      <div class="brand">
-        <span class="brand-mark">左</span>
-        <div>
-          <div class="brand-title">左西视频工作台</div>
-        </div>
-      </div>
     </div>
     <div class="topbar-right">
       <button class="update-chip" id="btnCheckUpdate" type="button" title="检查是否有新版本">
@@ -33,7 +27,7 @@
         <span id="versionText">v0.2.1</span>
       </button>
       <div class="account-chip" id="accountChip" title="即梦账号与剩余积分">
-        <span class="avatar">左</span>
+        <span class="avatar">吴</span>
         <span class="dot" id="authDot"></span>
         <span id="accountName" class="acc-name">连接中…</span>
         <span class="divider"></span>
@@ -104,7 +98,7 @@
       </nav>
       <div class="sidebar-foot">
         <div class="canvas-info nav-hide"><span class="canvas-label">画布</span><span class="canvas-id" id="canvasId">未绑定</span></div>
-        <div class="sidebar-brandline nav-hide">左西视频工作台</div>
+        <div class="sidebar-brandline nav-hide">小吴视频工作台</div>
       </div>
     </aside>
 
@@ -351,109 +345,99 @@
             <div class="param-scroll">
               <div class="story-cli-state" id="storyCliState">检测即梦短剧环境中…</div>
 
-              <section class="card">
-                <div class="card-head">
-                  <h2>商品图</h2>
-                  <span class="hint">原图直绑，不重画</span>
-                </div>
-                <div class="story-upload" id="storyUploadBox">
-                  <input type="file" id="storyFileImages" accept="image/*" multiple hidden />
-                  <div class="story-upload-empty" id="storyUploadEmpty">
-                    <span class="up-plus">+</span>
-                    <span>点击或拖拽上传商品图（推荐清晰无字正面图）</span>
-                  </div>
-                  <div class="story-thumbs hidden" id="storyThumbs"></div>
-                </div>
-              </section>
+              <div class="story-step-divider" id="storyWizStep1">
+                <span class="wiz-no">1</span>
+                <b>还原对标剧本</b>
+                <span class="wiz-hint">上传对标爆款视频，一键拆成剧本镜头</span>
+              </div>
 
-              <section class="card">
-                <div class="card-head">
-                  <h2>主角形象（可选，二选一）</h2>
-                  <span class="hint">传图直绑不重画；不传则按描述用 AI 生成</span>
-                </div>
-                <div class="story-upload" id="storyRoleBox">
-                  <input type="file" id="storyFileRole" accept="image/*" hidden />
-                  <div class="story-upload-empty" id="storyRoleEmpty">
+              <section class="card" id="storyScriptCard">
+                <div class="story-upload" id="storyScriptBox">
+                  <input type="file" id="storyFileScriptVideo" accept="video/*" hidden />
+                  <div class="story-upload-empty" id="storyScriptEmpty">
                     <span class="up-plus">+</span>
-                    <span>点击或拖拽上传主角参考图（正面清晰照）</span>
+                    <span>点击或拖拽上传对标短剧视频（RunningHub · 按时长约 ¥0.045/秒）</span>
                   </div>
-                  <div class="story-thumbs hidden" id="storyRoleThumbs"></div>
+                  <div class="story-thumbs hidden" id="storyScriptThumb"></div>
                 </div>
-                <div class="story-or">或填写文字描述</div>
-                <label class="field full">
-                  <span class="field-label">主角描述（上传了主角图可留空）</span>
-                  <input id="storyProtagonist" type="text" maxlength="120" placeholder="如：8-10岁男孩，黑色短发，笑容阳光，白色运动鞋；不填默认小男孩" autocomplete="off" />
-                </label>
-              </section>
-
-              <section class="card">
-                <div class="card-head">
-                  <h2>场景（可选，二选一）</h2>
-                  <span class="hint">传图直绑不重画；不传则按描述用 AI 生成</span>
+                <div class="vision-actions">
+                  <button class="btn btn-primary btn-sm" id="btnStoryScriptRestore" disabled>还原剧本</button>
+                  <button type="button" class="btn btn-soft btn-sm" id="btnStoryScriptSkip">没有对标视频？手写剧情 / 用内置剧情</button>
+                  <span class="hint" id="storyScriptStatus">上传对标视频后一键还原成结构化剧本</span>
                 </div>
-                <div class="story-upload" id="storySceneBox">
-                  <input type="file" id="storyFileScene" accept="image/*" hidden />
-                  <div class="story-upload-empty" id="storySceneEmpty">
-                    <span class="up-plus">+</span>
-                    <span>点击或拖拽上传场景参考图（纯空镜最佳）</span>
-                  </div>
-                  <div class="story-thumbs hidden" id="storySceneThumbs"></div>
-                </div>
-                <div class="story-or">或填写文字描述</div>
-                <label class="field full">
-                  <span class="field-label">场景描述（上传了场景图可留空）</span>
-                  <input id="storySceneDesc" type="text" maxlength="120" placeholder="如：幼儿园教室 / 商场电梯口 / 小区楼下花园；不填按主题生成客厅" autocomplete="off" />
-                </label>
-              </section>
-
-              <section class="card">
-                <div class="card-head">
-                  <h2>剧情设定</h2>
-                </div>
-                <div class="form-grid">
-                  <label class="field">
-                    <span class="field-label">主题</span>
-                    <input id="storyTheme" type="text" maxlength="12" placeholder="如：新年 / 春季新款 / 开学" autocomplete="off" />
-                  </label>
-                  <label class="field">
-                    <span class="field-label">时长</span>
-                    <select id="storyDuration">
-                      <option value="8">8 秒（超短钩子）</option>
-                      <option value="10">10 秒（短版）</option>
+                <div class="story-script-result hidden" id="storyScriptPanel">
+                  <div class="story-style-row" id="storyStyleChips" style="padding:0 0 8px">
+                    <span class="field-label" style="width:auto">剧情风格</span>
+                    <button type="button" class="style-chip" data-style="heal">温馨治愈</button>
+                    <button type="button" class="style-chip" data-style="family">合家亲情</button>
+                    <button type="button" class="style-chip" data-style="comedy">乌龙喜剧</button>
+                    <button type="button" class="style-chip" data-style="romance">情绪拉扯</button>
+                    <button type="button" class="style-chip" data-style="ritual">古装仪式</button>
+                    <button type="button" class="style-chip" data-style="comeback">打脸逆袭</button>
+                    <button type="button" class="style-chip" data-style="countdown">直播救场</button>
+                    <button type="button" class="style-chip" data-style="suspense">悬疑反转</button>
+                    <select id="storyAiDuration" title="AI 写剧本按这个时长写，生成分镜也用这个时长" style="width:auto;flex:none">
+                      <option value="8">8 秒</option>
+                      <option value="10">10 秒</option>
                       <option value="12">12 秒</option>
                       <option value="15" selected>15 秒</option>
                       <option value="30">30 秒</option>
                       <option value="45">45 秒</option>
                       <option value="60">60 秒</option>
                     </select>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">画面比例</span>
-                    <select id="storyRatio">
-                      <option value="9:16" selected>9:16 竖屏</option>
-                      <option value="16:9">16:9 横屏</option>
-                      <option value="1:1">1:1 方形</option>
-                    </select>
-                  </label>
-                  <label class="field full">
-                    <span class="field-label">商品名</span>
-                    <input id="storyProductName" type="text" maxlength="24" placeholder="如：红色小羊毛衣 / 牛仔外套" autocomplete="off" />
-                  </label>
-                  <label class="field">
-                    <span class="field-label">视频模型</span>
-                    <select id="storyModel"></select>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">分辨率</span>
-                    <select id="storyResolution"></select>
-                  </label>
+                    <span class="hint" style="width:auto">时长</span>
+                  </div>
+                  <div class="ai-draft-box">
+                    <div class="ai-draft-head">
+                      <span class="ai-draft-title">AI 写剧本</span>
+                      <span class="ai-draft-sub">第一稿写大致需求；出稿后不满意，把修改意见写在这里再点「按要求修改」，可反复改</span>
+                    </div>
+                    <textarea id="storyAiScriptReq" rows="3" maxlength="400" placeholder="想讲什么故事？如：大年初一孩子给加班回家的妈妈一个惊喜&#10;改稿意见示例：姑姑别太凶，改成温柔的调侃；结尾加个红包" spellcheck="false"></textarea>
+                    <div class="ai-draft-actions">
+                      <button type="button" class="btn btn-primary btn-sm" id="btnStoryAiScript">AI 出稿</button>
+                      <button type="button" class="btn btn-soft btn-sm" id="btnStoryAiRevise">按要求修改</button>
+                      <span class="hint" style="width:auto">满意后点下方「采用此剧本」才生效</span>
+                    </div>
+                  </div>
+                  <textarea class="script-text script-edit" id="storyScriptText" rows="12" spellcheck="false"></textarea>
+                  <div class="script-result-head">
+                    <span class="hint" id="storyScriptMeta" style="margin-right:auto"></span>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnStoryScriptUse">采用此剧本 → 设定角色素材</button>
+                    <button type="button" class="btn btn-soft btn-sm" id="btnStoryScriptClear">清除</button>
+                  </div>
                 </div>
-                <div class="hint" id="storyModelHint" style="margin-top:6px"></div>
               </section>
+
+              <div class="story-step-divider locked" id="storyWizStep2">
+                <span class="wiz-no">2</span>
+                <b>设定角色与素材</b>
+                <span class="wiz-hint" id="storyWizStep2Hint">采用剧本后，打开设定向导分步填写</span>
+              </div>
+
+              <div class="story-step-wrap locked" id="storyStep2Wrap">
+              <section class="card">
+                <div class="card-head">
+                  <h2>角色与素材设定</h2>
+                  <span class="hint">弹窗分步填写，可随时上一步修改</span>
+                </div>
+                <div class="story-setup-summary" id="storySetupSummary">还没开始设定</div>
+                <div class="vision-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnStorySetupOpen">打开设定向导</button>
+                  <span class="hint" id="storySetupSummaryHint">剧本可改、主角可换人、配角可指定或 AI 原创</span>
+                </div>
+              </section>
+              </div><!-- /storyStep2Wrap -->
+
+              <div class="story-step-divider" id="storyWizStep3">
+                <span class="wiz-no">3</span>
+                <b>生成分镜 · 开始制作</b>
+                <span class="wiz-hint" id="storyWizStep3Hint">补齐必填项后，一键生成剧情分镜</span>
+              </div>
             </div>
             <div class="param-foot">
+              <div class="story-quote hidden" id="storyQuoteBox"></div>
               <button class="gen-btn" id="btnStoryPlan" type="button">
-                <span class="gen-ico">✦</span><span id="storyPlanLabel">生成剧情分镜</span>
+                <span class="gen-ico">✦</span><span id="storyPlanLabel">生成分镜并报价</span>
               </button>
               <div class="submit-desc" id="storyBalanceHint">即梦积分余额：—</div>
             </div>
@@ -479,8 +463,8 @@
 
             <div class="card story-steps-card" id="storyStepsCard">
               <div class="card-head">
-                <h2>制作步骤</h2>
-                <span class="hint">付费步骤都先「报价」，你确认后再「生成」</span>
+                <h2>制作进度</h2>
+                <span class="hint">左侧确认报价后自动依次执行；以下每步也可单独重试</span>
               </div>
 
               <div class="story-step" id="storyStepInit">
@@ -488,12 +472,12 @@
                   <span class="story-step-no">1</span>
                   <div class="story-step-title">
                     <b>创建短剧项目并绑定商品图</b>
-                    <span class="hint">新建短剧画布；商品原图直接绑定，不重画、不扣积分</span>
+                    <span class="hint">自动执行：新建短剧画布，商品原图直接绑定，不重画、不扣积分</span>
                   </div>
                   <span class="story-step-state" id="storyInitState">待执行</span>
                 </div>
                 <div class="story-step-body">
-                  <button class="btn btn-primary btn-sm" id="btnStoryInit" type="button">创建项目并绑定素材</button>
+                  <button class="btn btn-soft btn-sm" id="btnStoryInit" type="button">重试 / 重新绑定</button>
                   <a class="btn btn-soft btn-sm hidden" id="storyCanvasLink" href="#" target="_blank" rel="noopener">在即梦打开短剧画布 ↗</a>
                   <span class="hint" id="storyInitHint"></span>
                 </div>
@@ -503,13 +487,13 @@
                 <div class="story-step-head">
                   <span class="story-step-no">2</span>
                   <div class="story-step-title">
-                    <b>生成主角卡与场景卡（已传对应参考图则跳过不生成）</b>
-                    <span class="hint">主角与场景各 1 张（Seedream 5.5），供后续视频统一人物与空间；上传的主角图/场景图会直绑为图像节点、不重画。两张都上传时本步自动完成、不扣积分</span>
+                    <b>生成形象卡（主角 / 配角 / 场景）</b>
+                    <span class="hint">自动执行（Seedream 5.5）：主角已生成三视图或已传图则跳过；未传图的配角按描述生成形象卡；场景已传图则跳过。全部可直接绑定时本步不扣积分</span>
                   </div>
                   <span class="story-step-state" id="storyAssetsState">待执行</span>
                 </div>
                 <div class="story-step-body">
-                  <button class="btn btn-soft btn-sm" id="btnStoryAssetsQuote" type="button">报价</button>
+                  <button class="btn btn-soft btn-sm" id="btnStoryAssetsQuote" type="button">重新报价</button>
                   <button class="btn btn-primary btn-sm hidden" id="btnStoryAssetsRun" type="button">确认生成</button>
                   <span class="story-quote" id="storyAssetsQuote"></span>
                 </div>
@@ -521,12 +505,12 @@
                   <span class="story-step-no">3</span>
                   <div class="story-step-title">
                     <b>生成视频分段</b>
-                    <span class="hint" id="storyVideoModelHint">按所选模型时长自动切段并引用商品原图 / 角色卡 / 场景卡</span>
+                    <span class="hint" id="storyVideoModelHint">自动执行：按所选模型时长自动切段，引用商品原图 / 主角形象 / 配角 / 场景卡</span>
                   </div>
                   <span class="story-step-state" id="storyVideoState">待执行</span>
                 </div>
                 <div class="story-step-body">
-                  <button class="btn btn-soft btn-sm" id="btnStoryVideoQuote" type="button">报价</button>
+                  <button class="btn btn-soft btn-sm" id="btnStoryVideoQuote" type="button">重新报价</button>
                   <button class="btn btn-primary btn-sm hidden" id="btnStoryVideoRun" type="button">确认生成</button>
                   <span class="story-quote" id="storyVideoQuote"></span>
                 </div>
@@ -538,12 +522,12 @@
                   <span class="story-step-no">4</span>
                   <div class="story-step-title">
                     <b>合成成片（含台词字幕）</b>
-                    <span class="hint">本地 FFmpeg 合成，不花积分；成片自动回挂到短剧画布</span>
+                    <span class="hint">自动执行：本地合成不花积分，人声自动拉齐；成片自动回挂到短剧画布</span>
                   </div>
                   <span class="story-step-state" id="storyComposeState">待执行</span>
                 </div>
                 <div class="story-step-body">
-                  <button class="btn btn-soft btn-sm" id="btnStoryCompose" type="button">合成成片</button>
+                  <button class="btn btn-soft btn-sm" id="btnStoryCompose" type="button">重新合成</button>
                   <span class="hint" id="storyComposeHint"></span>
                 </div>
                 <div class="story-media" id="storyFinalMedia"></div>
@@ -870,6 +854,166 @@
 </div>
 
 <!-- 通用确认弹窗（替代浏览器原生 confirm） -->
+<div class="modal-mask hidden" id="storySetupModal">
+  <div class="modal" role="dialog" aria-modal="true" style="max-width:620px">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <div class="modal-icon">剧</div>
+        <div>
+          <h3>剧情设定向导</h3>
+          <p class="modal-sub" id="storyWizSub">第 1 / 4 步 · 剧本与主题</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnStoryWizClose" title="关闭（已填内容会保留）">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="story-wiz-dots" id="storyWizDots"></div>
+
+      <div class="wiz-pane" data-pane="1">
+        <label class="field full">
+          <span class="field-label">剧情主题（没有采用还原剧本时，按主题生成内置剧情）</span>
+          <input id="storyTheme" type="text" maxlength="12" placeholder="如：新年 / 春季新款 / 开学" autocomplete="off" />
+        </label>
+        <label class="field full">
+          <span class="field-label">剧情风格（内置剧情用；采用还原剧本/手写剧本时不生效）</span>
+          <select id="storyStyle">
+            <option value="family">合家亲情 · 家人随口一句，换装亮相合影收尾（温和百搭）</option>
+            <option value="heal">温馨治愈 · 暖灯等妈妈，惊喜换装温情收束（无冲突）</option>
+            <option value="comedy">乌龙喜剧 · 奶奶把毛衣当红灯笼（笑点轻松）</option>
+            <option value="romance">情绪拉扯 · 嘴硬心软，被撞破的默默偏爱（官方预设6）</option>
+            <option value="ritual">古装仪式 · 强仪式感，严苛礼数下亮相（官方预设5）</option>
+            <option value="comeback">打脸逆袭 · 旧衣被调侃换装打脸（冲突最强）</option>
+            <option value="countdown">直播救场 · 开播前救场带货感强</option>
+            <option value="suspense">悬疑小反转 · 日常反常引好奇</option>
+          </select>
+        </label>
+        <div class="field-label" id="storyScriptEditLabel" style="margin-top:10px">剧本（可直接编辑：改台词、删镜头、改场景；每个 △ 开头的行是一个镜头）</div>
+        <textarea class="script-text script-edit" id="storyScriptEdit" rows="14" spellcheck="false" placeholder="还原对标剧本后，这里会出现可编辑的剧本；没有对标视频时留空，按主题生成内置剧情"></textarea>
+      </div>
+
+      <div class="wiz-pane hidden" data-pane="2">
+        <div class="card-head" style="padding:0 0 8px">
+          <h2>主角形象</h2>
+          <span class="hint">这一步只管写设定；长相和身材都写在描述里，下一步生成预览确认</span>
+        </div>
+        <div class="story-upload" id="storyRoleBox">
+          <input type="file" id="storyFileRole" accept="image/*" hidden />
+          <div class="story-upload-empty" id="storyRoleEmpty">
+            <span class="up-plus">+</span>
+            <span>有现成主角图（可选）？点击上传三视图（头肩肖像 + 正面着装 + 背面全身一张图）或清晰全身照</span>
+          </div>
+          <div class="story-thumbs hidden" id="storyRoleThumbs"></div>
+        </div>
+        <div class="story-or">没有现成图？直接填描述，下一步生成预览 ↓</div>
+        <label class="field full">
+          <span class="field-label">主角描述（长相 + 身材都写这里）</span>
+          <input id="storyProtagonist" type="text" maxlength="120" placeholder="如：6-8岁女孩，身高约120cm偏瘦，双马尾；想换人、控身材都在这里" autocomplete="off" />
+        </label>
+        <div class="hint" style="margin-top:6px">不填默认 8-10 岁小男孩。下一步点「生成形象预览」确认，不满意回这一步改描述再生成，满意为止</div>
+
+        <div class="card-head" style="padding:14px 0 8px">
+          <h2>配角（可选，最多 4 个）</h2>
+          <span class="hint">多人剧情里的其他角色，和主角一样的确认方式</span>
+        </div>
+        <div id="storyExtrasList"></div>
+        <button type="button" class="btn btn-soft btn-sm" id="btnStoryExtraAdd" style="margin-top:8px">+ 添加配角</button>
+        <div class="hint" style="margin-top:6px">配角也走「描述 → 下一步生成形象预览确认」；有现成图直接传图直绑；都不填则 AI 原创生成。所有配角都是原创形象，不会与对标视频里的演员长相相同</div>
+        <input type="file" id="storyFileExtra" accept="image/*" hidden />
+      </div>
+
+      <div class="wiz-pane hidden" data-pane="3">
+        <div class="card-head" style="padding:0 0 8px">
+          <h2>商品图（必传）</h2>
+          <span class="hint">原图直绑，不重画</span>
+        </div>
+        <div class="story-upload" id="storyUploadBox">
+          <input type="file" id="storyFileImages" accept="image/*" multiple hidden />
+          <div class="story-upload-empty" id="storyUploadEmpty">
+            <span class="up-plus">+</span>
+            <span>点击或拖拽上传商品图（推荐清晰无字正面图）</span>
+          </div>
+          <div class="story-thumbs hidden" id="storyThumbs"></div>
+        </div>
+        <label class="field full" style="margin-top:10px">
+          <span class="field-label">商品名（必填）</span>
+          <input id="storyProductName" type="text" maxlength="24" placeholder="如：红色小羊毛衣 / 牛仔外套" autocomplete="off" />
+        </label>
+        <div class="vision-actions">
+          <button type="button" class="btn btn-soft btn-sm" id="btnStoryThreeView" disabled>生成形象预览（主角穿商品）</button>
+          <span class="hint" id="storyThreeViewHint">上传商品图并填写商品名后可用；不满意回上一步改描述再生成，满意为止</span>
+        </div>
+        <div class="story-threeview hidden" id="storyThreeViewBox">
+          <img id="storyThreeViewImg" alt="主角商品三视图预览" />
+          <div class="hint" id="storyThreeViewNote">已替换为主角参考：后续视频生成分镜将引用这张三视图</div>
+        </div>
+
+        <div class="card-head" style="padding:14px 0 8px" id="storyExtraTvHead">
+          <h2>配角形象预览</h2>
+          <span class="hint">第 2 步添加的配角出现在这里；生成后以预览图为准</span>
+        </div>
+        <div id="storyExtraTvList"></div>
+
+        <div class="card-head" style="padding:14px 0 8px">
+          <h2>场景</h2>
+          <span class="hint" id="storySceneHint">可选：传图直绑 / 填描述生成（官方 16:9 空镜标准）</span>
+        </div>
+        <div class="story-upload" id="storySceneBox">
+          <input type="file" id="storyFileScene" accept="image/*" hidden />
+          <div class="story-upload-empty" id="storySceneEmpty">
+            <span class="up-plus">+</span>
+            <span>有现成场景图（可选）？点击或拖拽上传（纯空镜最佳）</span>
+          </div>
+          <div class="story-thumbs hidden" id="storySceneThumbs"></div>
+        </div>
+        <div class="story-or">想换场景就改描述（留空 = 按对标视频 / 主题生成）</div>
+        <label class="field full">
+          <span class="field-label">场景描述</span>
+          <input id="storySceneDesc" type="text" maxlength="120" placeholder="采用对标剧本时已按剧本自动填入；想换就改：如 幼儿园教室 / 商场电梯口" autocomplete="off" />
+        </label>
+      </div>
+
+      <div class="wiz-pane hidden" data-pane="4">
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">时长</span>
+            <select id="storyDuration">
+              <option value="8">8 秒（超短钩子）</option>
+              <option value="10">10 秒（短版）</option>
+              <option value="12">12 秒</option>
+              <option value="15" selected>15 秒</option>
+              <option value="30">30 秒</option>
+              <option value="45">45 秒</option>
+              <option value="60">60 秒</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">画面比例</span>
+            <select id="storyRatio">
+              <option value="9:16" selected>9:16 竖屏</option>
+              <option value="16:9">16:9 横屏</option>
+              <option value="1:1">1:1 方形</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">视频模型</span>
+            <select id="storyModel"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">分辨率</span>
+            <select id="storyResolution"></select>
+          </label>
+        </div>
+        <div class="hint" id="storyModelHint" style="margin-top:6px"></div>
+        <div class="hint" style="margin-top:10px">点「完成设定」回到页面，再点「生成分镜并报价」：会自动创建项目、算好资产图与视频的总积分报价，你确认后才开始扣积分生成。</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-soft btn-sm" id="btnStoryWizPrev" disabled>← 上一步</button>
+      <button class="btn btn-primary btn-sm" id="btnStoryWizNext">下一步 →</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-mask hidden" id="wbConfirmModal">
   <div class="modal modal-sm" role="dialog" aria-modal="true">
     <div class="modal-head">

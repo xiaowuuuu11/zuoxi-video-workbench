@@ -12,7 +12,7 @@ const dryRun = args.includes('--dry-run');
 const notesIdx = args.indexOf('--notes');
 const tokenIdx = args.indexOf('--token');
 const token = (tokenIdx >= 0 ? args[tokenIdx + 1] : process.env.GITHUB_TOKEN || '').trim();
-const notes = (notesIdx >= 0 ? args[notesIdx + 1] : '') || `左西视频工作台 v${version}\n\n- 常规功能优化与问题修复\n`;
+const notes = (notesIdx >= 0 ? args[notesIdx + 1] : '') || `小吴视频工作台 v${version}\n\n- 常规功能优化与问题修复\n`;
 
 function die(msg) { console.error('[release] 错误:', msg); process.exit(1); }
 function run(cmd, argv, opts = {}) {
@@ -72,7 +72,7 @@ async function api(url, method, body, extraHeaders = {}) {
 
     const release = await api(`https://api.github.com/repos/${repo}/releases`, 'POST', {
       tag_name: `v${version}`,
-      name: `左西视频工作台 v${version}`,
+      name: `小吴视频工作台 v${version}`,
       body: notes,
       draft: false,
       prerelease: false

@@ -1,0 +1,83 @@
+{
+  "name": "zuoxi-workbench-desktop",
+  "version": "1.0.0",
+  "description": "小吴视频工作台 桌面版",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "com.wustudio.zuoxi",
+    "productName": "小吴视频工作台",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "splash.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "workbench",
+        "filter": [
+          "server.js",
+          "story-engine.js",
+          "story-service.js",
+          "drama.js",
+          "vision.js",
+          "clone-engine.js",
+          "templates.js",
+          "prompt-ai.js",
+          "config.default.json",
+          "package.json",
+          "requirements.txt",
+          "analyze_assets.py",
+          "extract_frames.py",
+          "run.bat",
+          "install-app.bat",
+          "uninstall-app.bat",
+          "check-update.bat",
+          "public/**",
+          "scripts/**",
+          "bin/**",
+          "assets/**",
+          "!runtime/**",
+          "!dist/**",
+          "!data/**",
+          "!node_modules/**",
+          "!server.log",
+          "!server.err.log",
+          "!.git/**"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "小吴视频工作台"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "author": "小吴 · Wu Studio"
+}

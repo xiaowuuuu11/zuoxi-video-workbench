@@ -19,10 +19,12 @@ const vision = require('./vision');
 const templates = require('./templates');
 const promptAi = require('./prompt-ai');
 const storyService = require('./story-service');
+const drama = require('./drama');
 // 模型列表缓存（按 baseUrl）：RunningHub 偶发网络失败时仍能给出上次成功拉到的完整列表
 const promptAiModelsCache = { baseUrl: '', models: [], at: 0 };
 const updater = require('./scripts/update-core');
 const runtime = require('./scripts/runtime');
+const cliRunner = require('./scripts/cli-runner-client');
 const FRAMES_DIR = path.join(DATA, 'tmp_frames');
 
 // 即梦 CLI 解析优先级：环境变量 > 随包附带 > 用户目录 > PATH
@@ -88,7 +90,14 @@ function enqueueCli(fn) {
 }
 
 function runCli(args, timeoutMs = 0) {
-  return enqueueCli(() => new Promise((resolve) => {
+  return enqueueCli(() => Promise.resolve().then(async () => {
+    // 首选独立 runner：规避服务进程内 spawn CLI 退化为退出码 5 的顽疾；runner 不在再走进程内 spawn
+    const via = await cliRunner.runnerRun('dreamina', args, { timeoutMs: timeoutMs > 0 ? timeoutMs : 600000 });
+    if (via) return { code: via.code, stdout: via.stdout || '', stderr: via.stderr || '', json: parseJsonLines(via.stdout || '') || parseJsonLines(via.stderr || ''), error: null };
+    return null;
+  }).then((via) => {
+    if (via) return via;
+    return new Promise((resolve) => {
     const child = spawn(CLI, args, { windowsHide: true, cwd: ROOT });
     let stdout = '', stderr = '';
     let settled = false;
@@ -109,6 +118,7 @@ function runCli(args, timeoutMs = 0) {
         resolve({ code: code ?? 1, stdout, stderr, json: parsed, error: null });
       }
     });
+    });
   }));
 }
 
@@ -121,7 +131,14 @@ const CLI_BRIDGE = path.join(ROOT, 'scripts', 'cli-bridge.js');
 let cliBridgeOk = null;
 
 function runCliIsolated(args, timeoutMs = 120000) {
-  return enqueueCli(() => new Promise((resolve) => {
+  return enqueueCli(() => Promise.resolve().then(async () => {
+    // 首选独立 runner（同 runCli）；runner 不在再走本地隔离桥子进程
+    const via = await cliRunner.runnerRun('dreamina', args, { timeoutMs });
+    if (via) return { code: via.code, stdout: via.stdout || '', stderr: via.stderr || '', json: parseJsonLines(via.stdout || '') || parseJsonLines(via.stderr || ''), error: null };
+    return null;
+  }).then((via) => {
+    if (via) return via;
+    return new Promise((resolve) => {
     if (!fs.existsSync(CLI_BRIDGE)) return resolve({ code: 127, stdout: '', stderr: 'cli-bridge missing', json: null, error: 'cli-bridge missing' });
     let child;
     try {
@@ -148,6 +165,7 @@ function runCliIsolated(args, timeoutMs = 120000) {
         const parsed = parseJsonLines(stdout) || parseJsonLines(stderr);
         resolve({ code: code ?? 1, stdout, stderr, json: parsed, error: null });
       }
+    });
     });
   }));
 }
@@ -1626,6 +1644,20 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
 
+    if (p === '/api/ui/state' && req.method === 'GET') {
+      const st = loadJson(path.join(DATA, 'ui-state.json'), {});
+      return send(res, 200, { ok: true, view: st.view || '' });
+    }
+
+    if (p === '/api/ui/state' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const view = String(body.view || '');
+      if (['clone', 'story', 'history', 'usage', 'template', 'account'].includes(view)) {
+        saveJson(path.join(DATA, 'ui-state.json'), { view, at: new Date().toISOString() });
+      }
+      return send(res, 200, { ok: true });
+    }
+
     if (p === '/api/config' && req.method === 'GET') {
       const cfg = loadJson(CONFIG_FILE, {});
       if (cfg.featureClone?.vision) {
@@ -1810,6 +1842,99 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 爆款视频复刻：分析参考图片类型 + 探测参考视频 + 自动时长 + 模型张数上限
+    // 剧本还原（RunningHub drama-script）：配置读取/保存
+    if (p === '/api/drama/config' && req.method === 'GET') {
+      const cfg = loadJson(CONFIG_FILE, {});
+      const ds = cfg.featureClone?.dramaScript || {};
+      return send(res, 200, {
+        ok: true, ready: drama.dramaReady(cfg),
+        config: {
+          apiKeyMasked: drama.maskKey(drama.rhKey(cfg)),
+          outputLanguage: ds.outputLanguage || 'zh-CN',
+          scriptFormatInstructions: ds.scriptFormatInstructions || '',
+          reusePromptAiKey: !ds.apiKey && !!cfg.featureClone?.promptAI?.apiKey
+        }
+      });
+    }
+    if (p === '/api/drama/config' && req.method === 'PUT') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const cfg = loadJson(CONFIG_FILE, {});
+      if (!cfg.featureClone) cfg.featureClone = {};
+      const old = cfg.featureClone.dramaScript || {};
+      const next = {
+        apiKey: (body.apiKey !== undefined ? String(body.apiKey).trim() : old.apiKey) || '',
+        outputLanguage: (body.outputLanguage || old.outputLanguage || 'zh-CN').trim() || 'zh-CN',
+        scriptFormatInstructions: body.scriptFormatInstructions !== undefined ? String(body.scriptFormatInstructions) : (old.scriptFormatInstructions || '')
+      };
+      cfg.featureClone.dramaScript = next;
+      saveJson(CONFIG_FILE, cfg);
+      return send(res, 200, { ok: true, ready: drama.dramaReady(cfg), config: { apiKeyMasked: drama.maskKey(drama.rhKey(cfg)), outputLanguage: next.outputLanguage } });
+    }
+
+    // 剧本还原：上传本地视频到 RunningHub 并提交还原任务（返回 taskId，前端轮询）
+    if (p === '/api/drama/restore' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const cfg = loadJson(CONFIG_FILE, {});
+      const key = drama.rhKey(cfg);
+      if (!key) return send(res, 200, { ok: false, error: '未配置 RunningHub API Key。请先在「AI 写提示词」里保存 Key，或在剧本还原配置里单独填写。' });
+      const videoRef = body.video || null;
+      const file = videoRef ? localFileFromUrl(videoRef.url || videoRef.localUrl) : null;
+      if (!file || !fs.existsSync(file)) return send(res, 200, { ok: false, error: '本地没有找到参考视频文件，请重新上传后再还原剧本。' });
+      try {
+        const up = await drama.rhUploadFile(key, file);
+        const ds = cfg.featureClone?.dramaScript || {};
+        const sub = await drama.submitDrama(key, {
+          videoUrls: [up.downloadUrl],
+          outputLanguage: body.outputLanguage || ds.outputLanguage || 'zh-CN',
+          scriptFormatInstructions: body.scriptFormatInstructions || ds.scriptFormatInstructions || undefined
+        });
+        return send(res, 200, { ok: true, taskId: sub.taskId, status: sub.status, fileName: up.fileName, uploadSize: up.size });
+      } catch (e) {
+        return send(res, 200, { ok: false, error: friendlyErrorText(e.message || String(e)) });
+      }
+    }
+
+    // AI 写剧本：按大致需求调 RH LLM 生成平台标准 Markdown 剧本（无对标视频也能出稿）
+    if (p === '/api/drama/ai-script' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const cfg = loadJson(CONFIG_FILE, {});
+      const key = drama.rhKey(cfg);
+      if (!key) return send(res, 200, { ok: false, error: '未配置 RunningHub API Key。请先在「AI 写提示词」里保存 Key。' });
+      try {
+        const r = await drama.aiScript(key, {
+          requirement: body.requirement,
+          theme: body.theme,
+          productName: body.productName,
+          duration: body.duration,
+          ratio: body.ratio,
+          characters: body.characters,
+          protagonist: body.protagonist,
+          style: body.style,
+          currentScript: body.currentScript,
+          model: body.model
+        });
+        return send(res, 200, { ok: true, text: r.text, model: r.model, usage: r.usage });
+      } catch (e) {
+        return send(res, 200, { ok: false, error: friendlyErrorText(e.message || String(e)) });
+      }
+    }
+
+    // 剧本还原：轮询任务状态/结果
+    if (p === '/api/drama/restore' && req.method === 'GET') {
+      const q = new URL(req.url, 'http://x').searchParams;
+      const taskId = String(q.get('taskId') || '').trim();
+      if (!taskId) return send(res, 200, { ok: false, error: '缺少 taskId' });
+      const cfg = loadJson(CONFIG_FILE, {});
+      const key = drama.rhKey(cfg);
+      if (!key) return send(res, 200, { ok: false, error: '未配置 RunningHub API Key' });
+      try {
+        const st = await drama.queryDrama(key, taskId);
+        return send(res, 200, { ok: true, ...st });
+      } catch (e) {
+        return send(res, 200, { ok: false, taskId, error: friendlyErrorText(e.message || String(e)) });
+      }
+    }
+
     if (p === '/api/clone/analyze' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
       const cfg = loadJson(CONFIG_FILE, {});
@@ -1838,30 +1963,40 @@ const server = http.createServer(async (req, res) => {
         url: videoRef.url || videoRef.localUrl,
         name: videoRef.name || videoRef.fileName || path.basename(String(videoRef.url || 'video'))
       } : null;
+      // 剧本还原模式：分镜语言来自 RunningHub 剧本（或前端传回的已还原剧本），豆包只看素材图，不再抽帧分析参考视频
+      const scriptText = String(body.scriptText || '').trim();
+      const usingScript = scriptText.length > 40;
 
-      const a = await cloneEngine.analyzeAssets({ images, video, vision: null });
+      const a = await cloneEngine.analyzeAssets({ images, video: usingScript ? null : video, vision: null });
       if (!a.ok) return send(res, 200, { ok: false, error: a.error });
       const analysis = a.data;
       const refSeconds = analysis.video?.duration || Number(body.videoDuration) || null;
 
-      // 豆包视觉理解：看图 + 看参考视频抽帧。失败即返回错误，绝不用本地粗判冒充 AI 结果去写提示词
+      // 豆包视觉理解：看图 + 看参考视频抽帧（剧本模式只看图）。失败即返回错误，绝不用本地粗判冒充 AI 结果去写提示词
       let visionInfo = { used: false, ready: true };
       try {
         const validImages = images.filter(x => x.file && fs.existsSync(x.file));
         let frames = [];
-        if (video?.file && fs.existsSync(video.file)) {
+        if (!usingScript && video?.file && fs.existsSync(video.file)) {
           const outDir = path.join(FRAMES_DIR, crypto.randomBytes(4).toString('hex'));
           const fr = await runPy(path.join(ROOT, 'extract_frames.py'), [video.file, outDir, String(body.frameCount || 8), '640'], 60000);
           frames = fr.ok ? (fr.data.frames || []) : [];
         }
         const vres = await vision.describeAssets({
           images: validImages, frames,
-          brief: body.brief || '', videoDuration: refSeconds, vision: fc.vision
+          brief: body.brief || '', videoDuration: usingScript ? null : refSeconds, vision: fc.vision
         });
         if (!vres.ok) {
           return send(res, 200, { ok: false, visionError: vres.error || '豆包分析失败', error: '豆包视觉看图失败：' + (vres.error || '未知错误') + '。已停止生成提示词，请检查模型是否为视觉模型、Key 额度与网络后重试。' });
         }
         vision.mergeAnalysis(analysis, vres.data, vres);
+        if (usingScript) {
+          const sv = cloneEngine.analysisFromScript(scriptText, refSeconds || Number(body.duration) || null);
+          if (sv) {
+            analysis.video = sv;
+            analysis.scriptSource = sv.scriptSource;
+          }
+        }
         visionInfo = { used: true, model: vres.model, imageCount: vres.imageCount, frameCount: vres.frameCount, missingIndices: vres.missingIndices || [], usage: vres.usage || null };
       } catch (e) {
         return send(res, 200, { ok: false, visionError: e.message || String(e), error: '豆包视觉异常：' + (e.message || String(e)) + '。未生成提示词。' });
@@ -2315,7 +2450,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`左西视频工作台 v${APP_VERSION} 已启动: http://${HOST}:${PORT}`);
+  console.log(`小吴视频工作台 v${APP_VERSION} 已启动: http://${HOST}:${PORT}`);
   // 启动即预热模型目录：CLI 在本机的首次调用最稳定，之后可能连续失败
   primeModelsCache().catch(() => {});
 });

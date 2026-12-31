@@ -32,7 +32,7 @@ function normalizeInput(body) {
   const b = body && typeof body === 'object' ? body : {};
   const duration = DURATIONS.includes(Number(b.duration)) ? Number(b.duration) : 15;
   const ratio = RATIOS.includes(b.ratio) ? b.ratio : '9:16';
-  const style = 'family';
+  const style = STORY_STYLES[String(b.style || '').trim()] ? String(b.style).trim() : 'family';
   const modelInfo = VIDEO_MODELS.find(m => m.key === b.model) || VIDEO_MODELS[0];
   const resolution = modelInfo.res.includes(b.resolution) ? b.resolution : modelInfo.defaultRes;
   const images = (Array.isArray(b.images) ? b.images : [])
@@ -44,13 +44,27 @@ function normalizeInput(body) {
   const sceneImage = (b.sceneImage && b.sceneImage.file)
     ? { file: String(b.sceneImage.file), name: normText(b.sceneImage.name || '场景参考图', 80) }
     : null;
+  // 配角（多人剧情）：每个配角 = 称呼 + 外形描述 / 参考图 / 留空由 AI 原创生成（形象不参照对标视频演员）
+  const characters = (Array.isArray(b.characters) ? b.characters : [])
+    .slice(0, 4)
+    .map(c => ({
+      name: normText(c && c.name, 12),
+      desc: normText(c && c.desc, 120),
+      image: (c && c.image && c.image.file)
+        ? { file: String(c.image.file), name: normText(c.image.name || '配角参考图', 80) }
+        : null
+    }))
+    .filter(c => c.name || c.desc || c.image);
+  const theme = normText(b.theme, 12) || '日常';
+  const productName = normText(b.productName, 24) || '童装';
   return {
-    title: normText(b.title, 40),
-    theme: normText(b.theme, 12) || '日常',
+    // 标题缺省时按「主题·商品·时长」生成（CLI init --title 不接受空串）
+    title: normText(b.title, 40) || normText(`${theme}·${productName}·${duration}秒`, 40),
+    theme,
     duration,
     ratio,
     style,
-    productName: normText(b.productName, 24) || '童装',
+    productName,
     sellPoints: normText(b.sellPoints, 80),
     protagonist: normText(b.protagonist, 120) || (roleImage
       ? '以主角参考图为准，保持五官、发型、年龄与体型一致'
@@ -58,7 +72,10 @@ function normalizeInput(body) {
     protagonistCustom: normText(b.protagonist, 120),
     roleImage,
     sceneImage,
+    characters,
     sceneDesc: normText(b.sceneDesc, 120),
+    // 还原剧本（RunningHub 剧本还原 Markdown）：提供时替换内置四拍剧情，按官方「导入剧本」路径走
+    scriptText: String(b.scriptText || '').trim().slice(0, 40000),
     model: modelInfo.key,
     resolution,
     images
@@ -69,9 +86,24 @@ function isNewYear(theme) {
   return /新年|春节|除夕|过年|元旦|马年|羊年|生肖/.test(theme || '');
 }
 
-function pickStyle() {
-  return 'family';
+function pickStyle(input) {
+  const s = String((input && input.style) || '').trim();
+  return STORY_STYLES[s] ? s : 'family';
 }
+
+// 内置剧情风格库：与即梦官方「创作风格参考预设库」8 套一一对应（jimeng-drama: references/ecommerce/story-and-genre.md 第 2 节）
+// 预设1 小人物反讽逆袭流→comeback｜预设2 东方人情与餐桌暗流→family｜预设3 悬疑信息差→suspense｜预设4 黑色幽默→comedy
+// 预设5 强仪式感美学与古装/史诗→ritual｜预设6 都市情绪拉扯→romance｜预设7 倒计时连锁危机→countdown｜预设8 清透生活烟火→heal
+const STORY_STYLES = {
+  family:    { name: '合家亲情', desc: '家人随口一句 → 换装亮相 → 细节讲究 → 合影追问（温和百搭）' },
+  heal:      { name: '温馨治愈', desc: '暖灯等妈妈 → 惊喜换装 → 指尖的温度 → 温情收束（无冲突，靠感情）' },
+  comedy:    { name: '乌龙喜剧', desc: '奶奶把毛衣当红灯笼 → 认出小羊 → 上手摸质感 → 拉去拜年（笑点轻松）' },
+  romance:   { name: '情绪拉扯', desc: '嘴硬心软拦着换衣 → 撞见偷偷排练惊喜 → 领口一整 → 情感释放（官方预设6）' },
+  ritual:    { name: '古装仪式', desc: '强仪式感：拜年礼数立规矩 → 换装行礼 → 讲究入微 → 长辈认可（官方预设5）' },
+  comeback:  { name: '打脸逆袭', desc: '旧衣被调侃 → 换装亮相 → 细节服人 → 追问同款（冲突最强）' },
+  countdown: { name: '直播救场', desc: '开播前旧衣出状况 → 换装救场 → 镜头怼近也稳 → 弹幕追问（带货感强）' },
+  suspense:  { name: '悬疑反转', desc: '日常反常举动引猜忌 → 真相改写伏笔（好奇心驱动）' }
+};
 
 function isKnitwear(input) {
   return /毛衣|针织|卫衣|开衫|毛线|羊绒/.test(`${input.productName || ''} ${input.sellPoints || ''}`);
@@ -86,50 +118,44 @@ function productHero(input) {
   return input.productName || '这件童装';
 }
 
+// 官方场景设定图规范（jimeng-drama: references/assets/cast-scene-prop-prompts.md + templates/cast-scene.photoreal.md）：
+// 16:9 横版母版（竖屏片也直接挂它）、3/4 斜角相邻两面墙、纯空镜、三层纵深、1-2 锚点物、单一主光源；固定布局段逐字不改
+const SCENE_LAYOUT_FIXED_INDOOR = `【交付形态】单张 16:9 横版完整场景画面，一次成图。画面里是上文描述的这个空间本身：墙体、地面、天花与空气连成一个可走进去的完整空间；空间的结构、材质、陈设、时段光源与画风全部按上文描述呈现。
+【满幅边缘】画幅是完整的 16:9 矩形。画面最顶端一行像素是这个空间里确实存在的天花或屋檐，最底端一行像素是这个空间里确实存在的地面或地面铺装，左右最外侧一行像素是墙体或相邻结构的延续；四条边上都是这个空间本身。
+【视角与构图】3/4 斜角空间取景：观察方向与主要墙面成约 45 度夹角，同一画面里同时看到相邻的两面墙，两条墙角线斜向延伸。视点略偏一侧并略高于视平线，地面出现汇聚的斜向透视引导线；墙角线落在偏离画幅中线的一侧，左右两半各是不同的内容；中景主体落在画面三分线附近。前景由一件近处结构或器物切入画幅边沿，中景是核心空间与主要陈设，远景是更深处的门洞、窗口或走道；三层各由具体物件占住，远景保留可辨的轮廓与细节。
+【锚点物】上文写到的锚点物完整入画、清晰可辨，处在中景可认读的位置，数量、排布、朝向与所在墙面逐项照做。空间里只有上文写到的陈设与器物。
+【光与表面】整个空间只由上文写到的一个主光源照亮，所有阴影朝同一个方向倾倒、随距离自然衰减，暗部由墙面与地面的反弹光柔和托起，每一件陈设与地面相接处压着一道紧贴的接触阴影。每一种表面都带着与自身材料相符的微观纹理，最亮处的高光仍保留纹理层次；画面整体是中等反差、低饱和的自然色。
+【空间常态】画面主体是空置的空间本身：墙面、地面、陈设与空气处于稳定可持续的日常静态常态，看到的每一样都是这个空间里长期存在的固定陈设。空间里平时会被人握住、坐上或占用的位置此刻都空着，各自只连着自身结构；整幅画面里能看到的只有建筑结构、固定陈设与空气。所有招牌、标牌、屏幕、纸面与包装是空白的平整表面或纯色块，画面无任何文字。`;
+
+const SCENE_LAYOUT_FIXED_OUTDOOR = SCENE_LAYOUT_FIXED_INDOOR
+  .replace('同一画面里同时看到相邻的两面墙，两条墙角线斜向延伸', '同一画面里同时看到两组相邻的建筑立面或地形面，远景是街道尽头的建筑轮廓，边线斜向延伸')
+  .replace('远景是更深处的门洞、窗口或走道', '远景是街道尽头与天际线')
+  .replace('墙体、地面、天花与空气', '建筑立面、地面、天空与空气')
+  .replace('最顶端一行像素是这个空间里确实存在的天花或屋檐', '最顶端一行像素是这个空间里确实存在的天空或屋檐')
+  .replace('暗部由墙面与地面的反弹光柔和托起', '暗部由地面与立面的反弹光柔和托起');
+
 function sceneSpec(theme, styleKey, sceneDesc) {
+  const media = '整张画面是一张真人实拍质感的空镜照片。';
+  function sceneObj(key, name, alias, main, desc, outdoor) {
+    return {
+      key, name, alias,
+      prompt: '真人实拍写实照片质感。\n\n' + main + '\n\n' + (outdoor ? SCENE_LAYOUT_FIXED_OUTDOOR : SCENE_LAYOUT_FIXED_INDOOR),
+      desc
+    };
+  }
   if (sceneDesc) {
-    return {
-      key: 'cast/场景.自定义',
-      name: '自定义场景',
-      alias: '场景',
-      prompt: `${sceneDesc}，纯空镜、绝对无人：${theme || '日常'}氛围，暖调明亮、自然生活光，写实实拍质感；3/4 斜角构图，前景、中景、背景三层纵深；画面干净整洁，无人物、无文字、无招牌、无杂乱装饰，不出现任何商品、包装或手写卡片。9:16 竖屏。`,
-      desc: `${sceneDesc}（按场景描述生成，纯空镜）`
-    };
-  }
-  if (styleKey === 'outfit') {
-    return {
-      key: 'cast/明亮卧室.默认',
-      name: '明亮卧室',
-      alias: '卧室',
-      prompt: '新年氛围的明亮卧室纯空镜，绝对无人：浅色木质衣柜与穿衣镜、米白床品、床头暖光小台灯、窗台贴一张红色窗花、浅木地板；3/4 斜角构图，前景床尾、中景穿衣镜与衣柜、背景窗景三层纵深；暖调明亮、画面干净整洁，无人物、无文字、无招牌、无杂物。9:16 竖屏。',
-      desc: '明亮卧室（穿衣镜、木质衣柜、暖光台灯、红窗花，纯空镜）'
-    };
-  }
-  if (styleKey === 'street') {
-    return {
-      key: 'cast/年货市集.默认',
-      name: '年货市集',
-      alias: '市集',
-      prompt: '新年年货市集街道纯空镜，绝对无人：两侧红色灯棚与成串红灯笼、摊位挂着春联福字、暖黄灯串、青石板路面延伸向远处；3/4 斜角构图，前景摊位一角、中景街道、背景灯棚人流通道三层纵深；暖调热闹但画面干净，无人物、无文字、无招牌、无杂乱垃圾。9:16 竖屏。',
-      desc: '年货市集（红灯笼、灯棚摊位、青石板街，纯空镜）'
-    };
+    return sceneObj('cast/场景.自定义', '自定义场景', '场景',
+      `${sceneDesc}。时段与主光源：白天自然生活光，空间内只有这一个主光源。锚点物与固定陈设：按场景描述中自然存在的固定大件为准，数量、朝向与所在位置照描述呈现；空间结构与材质按日常生活合理呈现，陈设处于日常静态常态，画面无人物、不出现任何商品、包装或手写卡片。${media}`,
+      `${sceneDesc}（按场景描述生成，纯空镜）`);
   }
   if (isNewYear(theme)) {
-    return {
-      key: 'cast/新年客厅.默认',
-      name: '新年客厅',
-      alias: '客厅',
-      prompt: '新年客厅纯空镜，绝对无人：米色布艺沙发、原木茶几（桌面空无一物，不放任何商品、包装或手写卡片）、暖黄色落地灯与两盏红灯笼点缀、浅木地板、落地窗透进傍晚暖光；3/4 斜角构图，前景沙发、中景茶几、背景窗景三层纵深；暖调明亮、画面干净整洁，无人物、无文字、无招牌、无杂乱装饰。9:16 竖屏。',
-      desc: '新年客厅（红灯笼、暖黄灯、米色沙发、原木茶几，纯空镜）'
-    };
+    return sceneObj('cast/新年客厅.默认', '新年客厅', '客厅',
+      `傍晚时段，主光源为东墙落地窗透入的傍晚暖光，辅以沙发旁一盏暖黄色落地灯。普通住宅客厅约二十平方米：浅木地板哑光清漆，米色布艺沙发靠西墙摆放，原木茶几在沙发前方，桌面空置不放任何物品。锚点物：北墙正中一台浅木色电视柜，柜面居中一台黑色平板电视；东墙落地窗配米白纱帘，窗玻璃内侧各贴一张红色窗花。年代器物：窗台一盆绿萝、茶几旁一份折叠的报纸、墙角一只青瓷花瓶。在用痕迹：沙发坐垫有轻微坐凹，木茶几面留有一圈浅浅的水杯印。空间为日常静态常态，无人物。${media}`,
+      '新年客厅（红灯笼窗花、暖黄灯、米色沙发、原木茶几，纯空镜）');
   }
-  return {
-    key: 'cast/温馨客厅.默认',
-    name: '温馨客厅',
-    alias: '客厅',
-    prompt: '温馨居家客厅纯空镜，绝对无人：米色布艺沙发、原木茶几（桌面空无一物，不放任何商品、包装或手写卡片）、暖色落地灯、浅木地板、落地窗透进柔和自然光；3/4 斜角构图，前景沙发、中景茶几、背景窗景三层纵深；画面干净整洁，无人物、无文字、无招牌。9:16 竖屏。',
-    desc: '温馨客厅（暖光、米色沙发、原木茶几，纯空镜）'
-  };
+  return sceneObj('cast/温馨客厅.默认', '温馨客厅', '客厅',
+    `白天，主光源为东墙落地窗透入的自然生活光。普通住宅客厅约二十平方米：浅木地板哑光清漆，米色布艺沙发靠西墙摆放，原木茶几在沙发前方，桌面空置不放任何物品。锚点物：北墙正中一台浅木色电视柜，柜面居中一台黑色平板电视；东墙落地窗配米白纱帘。年代器物：窗台一盆绿萝、茶几旁一份折叠的报纸、墙角一只青瓷花瓶。在用痕迹：沙发坐垫有轻微坐凹，木茶几面留有一圈浅浅的水杯印。空间为日常静态常态，无人物。${media}`,
+    '温馨客厅（暖光、米色沙发、原木茶几，纯空镜）');
 }
 
 function beatsFor(styleKey, input, duration) {
@@ -292,77 +318,79 @@ function beatsFor(styleKey, input, duration) {
       exposure: 'L3',
       useProduct: true
     });
-  } else if (styleKey === 'festive') {
+  } else if (styleKey === 'ritual') {
+    // 官方预设5「强仪式感美学」：严苛规矩与考核下的亮相破局，庄重不闹腾
     baseBeats.push({
-      title: '开场 · 贴不上的福字',
-      action: `${festive}客厅里挂着红灯笼、桌上摆着春联和福字；男孩穿着旧灰卫衣踮脚去贴门上的福字，够不着，袖口还蹭了一道浆糊，有点泄气地低头；旁边椅背上搭着${productName}（只露出红色一角）。`,
-      camera: '固定中景，平视，暖红年味；末尾轻推男孩沾着浆糊的袖口',
-      dialogue: [{ speaker: '男孩', text: '够不到……袖子也弄脏了。' }],
-      sound: '客厅环境声、纸页轻响',
+      title: '开场立压 · 拜年礼数立规矩',
+      action: `${festive}客厅，爷爷端坐主位，面前摆着一盏盖碗茶；男孩穿着旧灰卫衣被叫到客厅中央，爷爷放下茶盏开口立规矩，男孩低头看看起球的旧袖口，站得有些局促；一旁椅背上搭着${productName}（只露出红色一角）。`,
+      camera: '固定中景，对称构图，庄重年味；末尾轻推男孩低头的旧袖口',
+      dialogue: [{ speaker: '爷爷', text: '初一拜年，先正衣冠，再行礼。' }],
+      sound: '盖碗轻放声、客厅环境声',
       exposure: 'L1',
       useProduct: true
     });
     baseBeats.push({
-      title: '正面高光 · 新年穿红',
-      action: `男孩换上${productName}，踩着小板凳把福字贴正，转身面向客厅中央站定；镜头正面中景缓慢推近，${hero}挺括合身，${look}清晰饱满，红色与灯笼、春联相互呼应，男孩抬手作揖拜年，笑容明亮。`,
-      camera: '正面中景，缓慢推近，平视',
-      dialogue: [{ speaker: '爷爷（画外）', text: '新年穿红，福气自己来。' }],
-      sound: '纸页抚平声、客厅环境声',
+      title: '正面高光 · 换装行礼',
+      action: `男孩换上${productName}回到客厅中央站定，双手抱拳、腰背挺直行拜年礼；镜头正面中景缓慢推近，${hero}挺括合身，${look}清晰饱满，红色与身后灯笼春联相互呼应；爷爷抬眼打量，神色松动。`,
+      camera: '正面中景，缓慢推近，平视，对称构图',
+      dialogue: [{ speaker: '爷爷', text: '衣冠端正，这才像话。' }],
+      sound: '针织物摩擦声、客厅环境声',
       exposure: 'L2',
       useProduct: true
     });
     baseBeats.push({
-      title: '细节证效 · 红纸与红衣',
-      action: `局部特写：男孩抬手抚过刚贴好的春联，罗纹袖口利落平整，${look}清晰不变形；镜头再切到胸口提花与下摆罗纹，红色饱满均匀，没有一处线头。`,
-      camera: '局部特写（袖口罗纹 → 胸口小羊 → 下摆），略微俯拍',
-      dialogue: [{ speaker: '男孩', text: '爷爷奶奶新年好，恭喜发财！' }],
-      sound: '轻快环境声、远处爆竹声',
+      title: '细节证效 · 礼数与讲究',
+      action: `局部特写：男孩抬手作揖，罗纹袖口利落平整，${look}清晰不变形；爷爷起身近前，捏了捏肩线又抚过胸口提花，目光里透出认可，缓缓点头。`,
+      camera: '局部特写（袖口罗纹 → 胸口图案），略微俯拍',
+      dialogue: [{ speaker: '爷爷', text: '这身红，年礼够了。' }],
+      sound: '轻缓客厅环境声',
       exposure: 'L2',
       useProduct: true
     });
     baseBeats.push({
-      title: '收束 · 全家拜年',
-      action: `奶奶递来红包，男孩穿着红毛衣双手接过、弯腰道谢；家人笑着围拢，镜头缓慢拉远成全家团圆构图，红灯笼暖光落在红衣上，画面定格 0.5 秒。`,
+      title: '收束 · 长辈认可',
+      action: `爷爷从怀里取出红包双手递上，男孩双手接过、弯腰道谢；家人笑着围拢，镜头缓慢拉远成全家团圆构图，红灯笼暖光落在红衣上，画面定格 0.5 秒。`,
       camera: '中景缓慢拉远成全家构图，平视，定格 0.5 秒',
-      dialogue: [{ speaker: '奶奶', text: '这红毛衣真喜庆，像年画里走出来的小福娃。' }],
-      sound: '家人笑声、爆竹声',
+      dialogue: [{ speaker: '爷爷', text: '去，给全家拜年去吧。' }],
+      sound: '家人笑声、远处爆竹声',
       exposure: 'L3',
       useProduct: true
     });
-  } else if (styleKey === 'outfit') {
+  } else if (styleKey === 'romance') {
+    // 官方预设6「情绪拉扯」亲情版：嘴硬心软、被撞破的默默偏爱，攒足后一口气释放
     baseBeats.push({
-      title: '开场 · 镜前选衣',
-      action: `${festive}卧室穿衣镜前，男孩穿着普通灰色卫衣，对着镜子拉了拉衣角、摇摇头；床边叠着${productName}（只露出红色一角），床头暖灯亮着，窗上贴着红窗花。`,
-      camera: '固定中景，平视，明亮暖调；末尾轻推男孩摇头的表情',
-      dialogue: [{ speaker: '男孩', text: '今天拜年，穿哪件呀？' }],
-      sound: '卧室环境声、衣料轻响',
+      title: '开场 · 嘴硬的姐姐',
+      action: `${festive}傍晚，客厅只开着一盏暖黄落地灯；男孩抱着叠好的${productName}（只露出红色一角）凑到沙发边，正在整理快递盒的姐姐头也不抬地摆手，男孩抿抿嘴，抱着毛衣慢慢走开，姐姐的余光却跟着他。`,
+      camera: '固定中景，前景快递盒轻微遮挡，眼神回避构图；末尾轻推男孩走开的背影',
+      dialogue: [{ speaker: '姐姐', text: '去年的还能穿，别折腾了。' }],
+      sound: '纸盒摩擦声、挂钟滴答声',
       exposure: 'L1',
       useProduct: true
     });
     baseBeats.push({
-      title: '正面高光 · 换装亮相',
-      action: `男孩换上${productName}重新站到镜前，又转身正面朝向镜头，双手自然垂在身侧；镜头正面中景缓慢推近，${hero}版型合身、肩线利落，${look}清晰醒目，红色衬得脸色很精神；男孩对着镜子转了一圈，露出满意笑容。`,
-      camera: '正面中景，缓慢推近，平视',
-      dialogue: [{ speaker: '男孩', text: '就它了，红色最喜庆！' }],
-      sound: '针织物摩擦声、轻快卧室环境声',
+      title: '正面高光 · 被撞破的偏爱',
+      action: `姐姐出门倒完垃圾推门回屋，撞见男孩已经换上${productName}，正对着窗玻璃上的倒影小声排练；男孩挺括合身，${look}清晰饱满，红色在暖灯下很精神；姐姐停在门口没出声，眼神悄悄软化。`,
+      camera: '门口主观视角转入正面中景，缓慢推近，平视',
+      dialogue: [{ speaker: '男孩', text: '妈妈进门时，先说新年快乐……' }],
+      sound: '开门声、男孩小声排练的话音',
       exposure: 'L2',
       useProduct: true
     });
     baseBeats.push({
-      title: '细节证效 · 一衣多穿',
-      action: `快切三组穿搭（同一机位连续展示）：① 单穿${productName}配深色长裤；② 外搭浅色马甲叠穿；③ 领口加一条围巾。最后切到商品局部特写：手部整理罗纹圆领与袖口，${look}清晰不变形，下摆罗纹利落。`,
-      camera: '中景快切 → 局部特写（领口 → 袖口 → 提花）',
-      dialogue: [{ speaker: '妈妈（画外）', text: '单穿、叠穿都好看，一件能顶三套。' }],
-      sound: '轻快环境声、衣料摩擦声',
+      title: '细节证效 · 领口一整',
+      action: `姐姐走近，伸手替男孩抚平领口；手部与面料局部特写：指尖抚过平整细腻的针织纹理与罗纹袖口，${look}清晰不变形；男孩仰头冲她笑，姐姐别过脸，嘴角却压不住。`,
+      camera: '局部特写（领口 → 袖口罗纹），略微俯拍',
+      dialogue: [{ speaker: '姐姐', text: '……还行，没白买。' }],
+      sound: '轻缓客厅环境声',
       exposure: 'L2',
       useProduct: true
     });
     baseBeats.push({
-      title: '收束 · OOTD 出门',
-      action: `男孩穿着红毛衣、背着小包走到卧室门口，回头朝镜头挥了挥手；镜头缓慢拉远带出穿衣镜里的正面倒影，画面定格 0.5 秒。`,
-      camera: '中近景缓慢拉远，平视，定格 0.5 秒',
-      dialogue: [{ speaker: '男孩', text: '新年第一套，搞定！' }],
-      sound: '轻快环境声、门把轻响',
+      title: '收束 · 一口气释放',
+      action: `门锁轻响，妈妈拎着年货推门进来，男孩冲过去抱住她；姐姐举着手机把这一幕拍下来，嘴角的笑藏不住；镜头缓慢拉远，暖灯下三人笑作一团，画面定格 0.5 秒。`,
+      camera: '中景缓慢拉远成客厅全景，平视，定格 0.5 秒',
+      dialogue: [{ speaker: '姐姐', text: '这一幕，必须拍下来。' }],
+      sound: '开门声、家人笑声、窗外爆竹声',
       exposure: 'L3',
       useProduct: true
     });
@@ -400,43 +428,6 @@ function beatsFor(styleKey, input, duration) {
       camera: '中景缓慢拉远成客厅全景，平视，定格 0.5 秒',
       dialogue: [{ speaker: '妈妈', text: '新年穿红，谢谢宝贝。' }],
       sound: '家人轻笑、窗外爆竹声',
-      exposure: 'L3',
-      useProduct: true
-    });
-  } else if (styleKey === 'street') {
-    baseBeats.push({
-      title: '开场 · 市集里没人注意',
-      action: `${festive}年货市集，红灯笼灯棚下人来人往；男孩穿着旧灰卫衣站在摊位边，怀里抱着装${productName}的纸袋（只露出红色边角），踮脚张望却没人留意，有点失落。`,
-      camera: '手持中景，轻微晃动，平视，市集纵深构图',
-      dialogue: [{ speaker: '路人（画外）', text: '麻烦让一让，借过借过。' }],
-      sound: '市集人声、摊位吆喝声',
-      exposure: 'L1',
-      useProduct: true
-    });
-    baseBeats.push({
-      title: '正面高光 · 灯笼摊前亮相',
-      action: `男孩换上${productName}，走到灯笼摊前站定，转身正面朝向镜头；镜头正面中景缓慢推近，${hero}挺括合身，${look}清晰饱满，红色在成串红灯笼下最亮眼；摊主阿姨抬头一看，眼睛一亮，放下手里的灯笼。`,
-      camera: '正面中景，缓慢推近，平视',
-      dialogue: [{ speaker: '摊主阿姨', text: '哎哟，这红毛衣真精神！' }],
-      sound: '市集人声、灯笼轻晃声',
-      exposure: 'L2',
-      useProduct: true
-    });
-    baseBeats.push({
-      title: '细节证效 · 摊主上手摸',
-      action: `摊主阿姨与面料局部特写：她伸手捏了捏罗纹袖口、抚过胸口提花，${look}清晰不变形，针织纹理平整厚实；男孩配合地抬臂转了个圈，下摆罗纹利落。`,
-      camera: '局部特写（袖口罗纹 → 胸口图案），略微俯拍',
-      dialogue: [{ speaker: '摊主阿姨', text: '小羊戴皇冠，这提花手工不便宜吧？哪家店买的？' }],
-      sound: '市集环境声、路人脚步',
-      exposure: 'L2',
-      useProduct: true
-    });
-    baseBeats.push({
-      title: '收束 · 被围住追问',
-      action: `周围路人纷纷回头围过来，有人弯腰问链接、有人举手机拍照；男孩穿着红毛衣被围在灯笼摊前，笑得有点不好意思，画面定格 0.5 秒。`,
-      camera: '中景缓慢拉远成围观构图，平视，定格 0.5 秒',
-      dialogue: [{ speaker: '路人', text: '小朋友，链接在哪？我也想给我家孩子买一件！' }],
-      sound: '市集人声、笑声',
       exposure: 'L3',
       useProduct: true
     });
@@ -512,11 +503,19 @@ function beatsFor(styleKey, input, duration) {
   }));
 }
 
+// 官方无头三视图固定布局段（templates/cast-character.photoreal.md，一字不改），角色卡/配角卡/穿商品三视图共用
+const ROLE_LAYOUT_SECTIONS = `【角色与版式】上文的角色描述只决定人物的外貌、体型、服装、配饰与随身物；画面版式、视角、景别与姿态以下面各段为准。按角色的年龄与体型呈现自然的身高比例。
+【构图与背景】16:9 横构图，三个展示从左到右依次是：放大的头肩肖像、隐形人台手法拍摄的正面着装身体、背面全身。中间展示采用服装摄影的隐形人台手法：衣服保持被身体撑起的立体形状，领口是一个空的开口，透过领口能看到后领内侧的织物，领口上方是与背景相同的连续灰色；头部、颈部、头发、帽子与头饰只属于左右两个展示。画面只有这三个展示，没有侧面视图或其他角度。三个展示共用同一片均匀平滑的中性灰无缝背景与地面，色值与亮度处处一致，间距清楚，没有边框、分割线、文字或标尺。
+【左侧特写】正面看向镜头，神态克制自然，双唇自然闭合、目光平视。完整呈现发型、面部、下颌、颈部及两侧肩根与衣领；面部清晰焦内。
+【正面与背面】中间的正面身体从空的领口、肩线一直展示到鞋底，袖口伸出自然的双手，裤脚或衣摆下是穿着鞋的双脚；肩线、腰线与鞋底的高度和右侧背面展示一一对应，人物尺寸与背面相同。右侧完全背对镜头，从头顶到鞋底完整入画，保留后脑发型与后颈，清楚呈现服装背面、下装与鞋跟。
+【专业站姿与尺度】沉稳舒展的专业演员模卡站姿，双臂自然垂放、手指松弛；正面与背面是同一个站姿，人物尺寸、镜头高度相同，近似正交透视，承重脚的鞋底在同一条地面基线上。
+【光照与材质】画面左前上方的大面积柔光塑造面部与衣物，少量正面补光保留暗部深度。皮肤是未经修饰的真实肤质。服装呈现与自身材料相符的织纹与褶皱。三个展示的光向、色温和反差一致，背景亮度均匀，脚下有柔和的接触阴影。`;
+
 function buildPlan(rawInput) {
   const input = normalizeInput(rawInput);
   if (!input.title) input.title = `${input.theme}·${input.productName}短片`;
   const styleKey = pickStyle(input);
-  const stylePreset = { name: '情感家宴' };
+  const stylePreset = { name: STORY_STYLES[styleKey].name, key: styleKey, desc: STORY_STYLES[styleKey].desc };
   const scene = sceneSpec(input.theme, styleKey, input.sceneDesc);
   if (input.sceneImage) {
     scene.key = 'cast/场景.参考';
@@ -526,10 +525,30 @@ function buildPlan(rawInput) {
 
   const roleKey = input.roleImage ? 'cast/主角.定妆' : 'cast/小男主.默认';
   const roleName = '小男主';
-  const rolePrompt = input.protagonistCustom
-    ? `原创童装模特角色定妆照：${input.protagonistCustom}；穿基础款素色上衣与长裤（避开商品同款颜色与款式，不穿商品同款服装），双手自然垂放、空手，不拿任何商品或包装；浅暖灰纯色背景，柔和正面光；9:16 竖屏七分身居中构图，头顶留白约 18%，画面干净，无文字、无道具、无商品。`
-    : `原创 8-10 岁东亚男童角色定妆照：黑色短发，眉眼清秀、笑容阳光；穿深蓝灰色圆领卫衣与深色长裤（避开商品同款颜色与款式，不穿商品同款服装），双手自然垂放、空手，不拿任何商品或包装；浅暖灰纯色背景，柔和正面光；9:16 竖屏七分身居中构图，头顶留白约 18%，画面干净，无文字、无道具、无商品。`;
+  // 官方无头三视图版式：左头肩肖像（全图唯一一张脸）+ 中隐形人台正面着装 + 右背面全身（references/assets/cast-character-prompts.md）
+  const bodyDesc = input.protagonistCustom
+    ? `${input.protagonistCustom}（描述未写身高体型时，按其年龄的儿童自然身高比例呈现）`
+    : '8-10 岁东亚男童，身高约 130cm 的匀称儿童体型，黑色短发，眉眼清秀、笑容阳光';
+  const rolePrompt = `原创童装模特角色形象参考，真人实拍写实照片质感。
+主体：${bodyDesc}；穿基础款素色上衣与长裤（避开商品同款颜色与款式，不穿商品同款服装），空手，不拿任何商品或包装，画面无文字、无商品。
+${ROLE_LAYOUT_SECTIONS}`;
   const roleVoice = '8-10岁清亮童声，语速自然偏快';
+
+  // 配角：传参考图直绑原图；否则 AI 按官方无头三视图生成（描述留空则完全原创，不参照对标视频演员）
+  const extras = (input.characters || []).map((c, i) => {
+    const alias = c.name || `配角${i + 1}`;
+    const base = `原创童装配角「${alias}」角色形象参考，真人实拍写实照片质感。
+主体：${c.desc || '按剧情需要自然生成的原创配角，大众化的亲切长相'}（描述未写身高体型时，按其年龄的自然身高比例呈现）；穿与商品不同色不同款的基础服装，空手，不拿任何商品或包装；这是完全原创的形象，不参照、不模仿任何影视作品角色或真实人物长相。`;
+    return {
+      idx: i + 1,
+      name: alias,
+      alias,
+      desc: c.desc || '',
+      image: c.image || null,
+      key: (c.image && c.image.file) ? `cast/配角${i + 1}.参考` : `cast/配角${i + 1}.默认`,
+      prompt: base + '\n' + ROLE_LAYOUT_SECTIONS
+    };
+  });
 
   const sellPoints = input.sellPoints;
   const productTruth = `${input.productName}（以商品原图为准，严禁改色、改图案、改结构）：${productHero(input)}，${isKnitwear(input) ? '正面' : ''}${productLook(input)}${isKnitwear(input) ? '，罗纹圆领/袖口/下摆' : ''}${sellPoints ? '；卖点：' + sellPoints : ''}。`;
@@ -539,10 +558,9 @@ function buildPlan(rawInput) {
     countdown: `新年市集直播开场前，旧毛衣起球被嫌；换上平整的${input.productName}，面料细节经得起镜头特写，弹幕追问。`,
     heal: `暖灯下等妈妈回家，男孩换上${input.productName}给妈妈一个新年惊喜，客厅都暖了起来。`,
     comedy: `奶奶把${input.productName}当成红灯笼要挂起来；男孩换上后奶奶笑翻，拉着他去拜年。`,
-    festive: `除夕贴福字够不着，男孩换上${input.productName}踩凳把福字贴正，新衣与灯笼春联同框，全家拜年。`,
-    outfit: `镜前纠结拜年穿什么，男孩换上${input.productName}，单穿、叠穿、配围巾三组 OOTD 一套搞定。`,
-    suspense: `沙发上的礼袋被动过，妈妈疑惑追问；灯亮后男孩穿着${input.productName}举着贺卡说“想第一个给你拜年”。`,
-    street: `年货市集里没人注意的旧衣男孩，换上${input.productName}后被摊主和路人围住追问链接。`
+    romance: `姐姐嘴硬拦着不让换新衣；撞见男孩换上${input.productName}偷偷排练新年惊喜，姐姐替他整了整领口，笑藏不住。`,
+    ritual: `爷爷立下拜年规矩「先正衣冠再行礼」；男孩换上${input.productName}拱手行礼，长辈取出红包连连点头。`,
+    suspense: `沙发上的礼袋被动过，妈妈疑惑追问；灯亮后男孩穿着${input.productName}举着贺卡说“想第一个给你拜年”。`
   }[styleKey] || `客厅里男孩穿旧衣被表姐随口一句压得低头；换上${input.productName}后整个人精神起来，全家目光齐转，表姐追问链接。`;
 
   const plan = {
@@ -562,15 +580,91 @@ function buildPlan(rawInput) {
       desc: input.protagonist
     },
     scene: Object.assign({}, scene, { desc: scene.desc }),
+    extras,
     beats,
     model: input.model,
     ratio: input.ratio,
     resolution: input.resolution,
     duration: input.duration
   };
+  // 还原剧本模式：用对标视频还原出的剧本替换内置四拍（官方「导入剧本 → 拆分镜」路径）
+  if (input.scriptText && input.scriptText.length > 40) applyScriptToPlan(plan);
   plan.scriptText = buildScriptText(plan);
   plan.promptPreview = buildSegmentPrompt(plan, { start: 0, end: plan.duration, beats: plan.beats });
   return plan;
+}
+
+// 把 RunningHub「剧本还原」Markdown 应用到 plan：梗概→一句话故事、【场景环境】→场景、△镜头行→分镜拍子
+function applyScriptToPlan(plan) {
+  const parsed = parseScriptMarkdown(plan.input.scriptText, plan.duration, plan);
+  if (!parsed.beats.length) return;
+  plan.logline = parsed.synopsis || plan.logline;
+  // 场景优先级：① 用户上传的场景参考图 ② 用户改过的场景描述 ③ 剧本【场景环境】（对标视频默认场景）
+  // 只有场景描述为空、或与剧本场景一致（预填未改）时，才视为「默认参照对标视频」并用剧本完整场景
+  if (parsed.scene && !plan.input.sceneImage) {
+    const userDesc = String(plan.input.sceneDesc || '').replace(/\s+/g, '');
+    const scriptDesc = parsed.scene.replace(/\s+/g, '');
+    if (!userDesc || scriptDesc.startsWith(userDesc) || userDesc.startsWith(scriptDesc)) {
+      plan.scene.desc = parsed.scene;
+    }
+  }
+  plan.beats = parsed.beats;
+  plan.scriptSource = 'runninghub-drama-script';
+}
+
+function parseScriptMarkdown(scriptText, duration, plan) {
+  const text = String(scriptText || '');
+  const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+  // 故事梗概
+  const synM = /##\s*故事梗概\s*([\s\S]*?)(?=\n#{1,3}\s|\n##\s|$)/.exec(text);
+  const synopsis = clean(synM ? synM[1] : '').slice(0, 160);
+  // 场景环境
+  const sceneM = /[△]?\s*【场景环境】([^\n]+)/.exec(text);
+  const scene = sceneM ? clean(sceneM[1]).slice(0, 160) : '';
+  // 镜头行：△ 开头且不是【场景环境】
+  const shotLines = text.split('\n')
+    .map(l => l.trim())
+    .filter(l => l.startsWith('△') && !l.includes('【场景环境】'))
+    .map(l => clean(l.replace(/^△\s*/, '')).replace(/^[:：\s]*/, ''))
+    .filter(Boolean);
+  // 台词提取：镜头行内引号里的话视为台词（硬字幕短剧的还原剧本把台词写在动作里）
+  const camRe = /(大特写|特写|近景|中近景|中景|中全景|全景|远景|大远景|俯拍|仰拍|过肩|跟拍|环绕|推镜|拉镜|摇镜|移镜|手持|固定机位|跟随镜头|第一人称)/;
+  // 按目标时长裁镜头数：每拍不小于 3 秒（短时长 2 秒起）
+  const minSeg = duration >= 12 ? 3 : 2;
+  const maxBeats = Math.max(2, Math.floor(duration / minSeg));
+  const used = shotLines.length > maxBeats ? shotLines.slice(0, maxBeats) : shotLines;
+  const n = used.length || 1;
+  const seg = duration / n;
+  const round1 = x => Math.round(Number(x) * 10) / 10;
+  const beats = used.map((line, i) => {
+    const camM = camRe.exec(line);
+    // 引号内的台词抽出来作为 dialogue，其余部分仍是动作描述
+    const dialogue = [];
+    // 说话人启发式：取引号前最近的「X说/X问/X喊」引导，X 是配角称呼就归配角，否则归主角
+    const pre = line.search(/[“"]/) >= 0 ? line.slice(0, line.search(/[“"]/)).trim() : '';
+    const sm = /([^\s，。：:、“”（）()]{1,6}?)(?:笑着说|轻声说|小声说|大声说|接着说|又说|说道|说|问道|喊道|回答道|回答|答道|问|喊|叫道|道)[：:]?$/.exec(pre);
+    const cand = sm ? sm[1].replace(/^(于是|然后|接着|马上|立刻|连忙|赶紧|这时)/, '') : '';
+    const speaker = cand && (plan.extras || []).some(ex => ex.alias === cand) ? cand : '主角';
+    const action = line.replace(/[“"]([^”"]{2,40})[”"]/g, (m, q) => {
+      dialogue.push({ speaker, text: q });
+      return '';
+    }).replace(/\s{2,}/g, ' ').trim() || line;
+    return {
+      idx: i + 1,
+      title: `镜头 ${i + 1}${camM ? '·' + camM[1] : ''}`,
+      action: `${action}${dialogue.length ? '（说话内容见台词）' : ''}`,
+      camera: camM ? `${camM[1]}，平视，构图稳定` : '平视固定镜头，构图稳定',
+      dialogue,
+      sound: dialogue.length ? '人物对白与环境声贴合画面' : '环境声贴合画面，无背景音乐',
+      exposure: 'L2',
+      useProduct: true,
+      start: round1(i * seg),
+      end: round1((i + 1) * seg),
+      duration: round1(seg),
+      key: ''
+    };
+  });
+  return { synopsis, scene, beats };
 }
 
 function buildScriptText(plan) {
@@ -594,6 +688,15 @@ function buildScriptText(plan) {
   return lines.join('\n');
 }
 
+// 该段实际出场的配角：动作/台词文本中出现其称呼才算出场（官方规则：{{别名}} 与 --ref 一一对应）
+function segmentCast(plan, seg) {
+  const beats = seg.beats || plan.beats;
+  const text = beats.map(b => b.action + ' ' + (b.dialogue || []).map(d => `${d.speaker}：${d.text}`).join(' ')).join(' ');
+  return (plan.extras || [])
+    .filter(ex => ex.alias && ex.alias !== plan.role.alias && text.includes(ex.alias))
+    .map(ex => ex.alias);
+}
+
 // 片段 prompt：把落在该片段时间段内的分镜合并成高信噪比电影指令
 function buildSegmentPrompt(plan, seg) {
   const beats = seg.beats || plan.beats;
@@ -602,12 +705,24 @@ function buildSegmentPrompt(plan, seg) {
   lines.push(`${plan.ratio === '9:16' ? '9:16竖屏' : plan.ratio === '16:9' ? '16:9横屏' : '1:1方形'}，${seg.end - seg.start}秒，${plan.input.theme}主题，真人童装实拍，写实生活质感、自然生活光，抖音童装宣传短视频风格，轻微手持呼吸感。`);
   lines.push(`固定空间：{{${plan.scene.alias}}}——${plan.scene.desc}。全程不换场景。`);
   lines.push(`主角：{{${plan.role.alias}}}，${roleDesc}；本片身穿{{商品}}（${productHero(plan.input)}，版型合身，双手自然垂放）。`);
+  // 本段出场的配角逐一点名（{{别名}} 锚定形象，防换脸；没出场的配角不写、也不绑参考）
+  const cast = seg.cast || segmentCast(plan, seg);
+  for (const alias of cast) {
+    const ex = (plan.extras || []).find(x => x.alias === alias);
+    lines.push(`配角：{{${ex.alias}}}，${(ex.desc || '按剧情需要自然出场的原创配角').slice(0, 40)}；出现时保持其形象前后一致。`);
+  }
   lines.push(`商品：{{商品}} 为真实商品原图，严禁改变商品原有颜色、图案与结构（${productLook(plan.input)}${isKnitwear(plan.input) ? '，罗纹结构' : ''}）；商品正面亮相时位于画面视觉中心。`);
+  // 台词说话人用 {{别名}} 回指（官方：回指一律用 {{名字}}，严禁他/她，防换脸）
+  const speakRef = sp => {
+    if (!sp) return '';
+    if (sp === '主角' || sp === plan.role.alias) return `{{${plan.role.alias}}}`;
+    return (plan.extras || []).some(x => x.alias === sp) ? `{{${sp}}}` : sp;
+  };
   for (const b of beats) {
     const start = Math.max(0, b.start - seg.start);
     const end = Math.min(seg.end - seg.start, b.end - seg.start);
     lines.push(`${start}-${end}秒｜${b.title}：${b.action}镜头：${b.camera}。`);
-    const dlg = (b.dialogue || []).map(d => `${d.speaker}说“${d.text}”`).join('；');
+    const dlg = (b.dialogue || []).map(d => `${speakRef(d.speaker)}说“${d.text}”`).join('；');
     if (dlg) lines.push(`台词（自然口语，画面内人物说话时口型自然对上）：${dlg}。`);
     lines.push(`声音：${b.sound}。`);
   }
@@ -668,6 +783,7 @@ function groupSegments(plan, modelKey) {
       beats,
       useProduct: beats.some(b => b.useProduct !== false)
     };
+    seg.cast = segmentCast(plan, seg);
     seg.prompt = buildSegmentPrompt(plan, seg);
     segments.push(seg);
   }
@@ -675,7 +791,26 @@ function groupSegments(plan, modelKey) {
 }
 
 function buildShotsMarkdown(plan, segments) {
+  // 官方要求：顶部分段表 + 生成参考注释（{{别名}} 与 --ref 逐字一致），下面每段一个 ## Sxx 小节
   const out = [`# 第 1 集 · 视频分段提示词（${plan.input.title}）`, ''];
+  out.push('## 分段表');
+  out.push('');
+  out.push('| 段 | 时段 | 时长 | 内容概述 |');
+  out.push('| --- | --- | --- | --- |');
+  for (const seg of segments) {
+    const overview = ((seg.beats || [])[0] || {}).action || plan.logline || '';
+    out.push(`| ${seg.key.split('/').pop()} | ${seg.start}-${seg.end}秒 | ${seg.duration}秒 | ${String(overview).slice(0, 30)} |`);
+  }
+  out.push('');
+  out.push('## 生成参考注释');
+  out.push('');
+  const refs = [`{{${plan.role.alias}}}=主角形象（三视图/角色卡/参考图直绑）`, `{{商品}}=product/商品.正面（商品原图直绑，绝不重画）`];
+  for (const ex of (plan.extras || [])) {
+    refs.push(`{{${ex.alias}}}=${ex.image ? '配角参考图直绑' : '配角形象卡（官方无头三视图）'}`);
+  }
+  refs.push(`{{${plan.scene.alias}}}=场景空镜母版（16:9，竖屏片也用 16:9 母版）`);
+  for (const r of refs) out.push(`- ${r}`);
+  out.push('');
   for (const seg of segments) {
     out.push(`## S${seg.key.split('S').pop()}`);
     out.push('');
@@ -697,13 +832,31 @@ function srtTime(sec) {
 function buildSrt(plan) {
   const items = [];
   for (const b of plan.beats) {
-    for (const d of (b.dialogue || [])) {
-      if (!d.text) continue;
-      items.push({ start: b.start, end: Math.max(b.start + 0.8, b.end - 0.3), text: d.text });
-    }
+    const ds = (b.dialogue || []).filter(d => d.text);
+    if (!ds.length) continue;
+    // 同一拍多条台词按序均分时间段，避免同轴字幕互相叠压
+    const span = Math.max(ds.length * 0.6, b.end - b.start - 0.3);
+    const each = span / ds.length;
+    ds.forEach((d, i) => items.push({ start: Math.round((b.start + i * each) * 10) / 10, end: Math.round((b.start + (i + 1) * each) * 10) / 10, text: d.text }));
   }
   if (!items.length) return '';
   return items.map((it, i) => `${i + 1}\n${srtTime(it.start)} --> ${srtTime(it.end)}\n${it.text}\n`).join('\n');
+}
+
+// 「主角穿着商品」的官方无头三视图提示词：商品原图与（可选的）主角图都作参考，
+// 人物长相/身材来自描述或主角图，服装就是商品本身，版式沿用官方固定段
+function buildThreeViewPrompt(input) {
+  const productName = input.productName || '商品';
+  const bodyDesc = input.protagonistCustom
+    ? `${input.protagonistCustom}（描述未写身高体型时，按其年龄的儿童自然身高比例呈现）`
+    : '8-10 岁东亚男童，身高约 130cm 的匀称儿童体型，黑色短发，眉眼清秀、笑容阳光';
+  const roleRefLine = input.roleImage && input.roleImage.file
+    ? `\n{{主角原图}}是这个角色的外观来源：保留其中人物的长相、发型、体型与身份标记，把服装替换为上文${productName}；画面版式只按下面各段，不沿用参考图的构图、背景和姿势。`
+    : '';
+  return `原创童装模特角色形象参考（穿着商品版），真人实拍写实照片质感。
+主体：${bodyDesc}；人物身穿${productName}，空手，不拿任何商品或包装，画面无文字。
+{{商品}}是这件${productName}外观的唯一来源：严格保留其颜色、图案、版型与结构，穿在人物身上呈现自然的穿着褶皱与垂坠，严禁改色、改图案、改结构；不沿用参考图的构图、背景与拍摄角度。${roleRefLine}
+${ROLE_LAYOUT_SECTIONS}`;
 }
 
 module.exports = {
@@ -713,6 +866,7 @@ module.exports = {
   RATIOS,
   normalizeInput,
   buildPlan,
+  buildThreeViewPrompt,
   buildScriptText,
   groupSegments,
   buildSegmentPrompt,

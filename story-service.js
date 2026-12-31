@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const engine = require('./story-engine');
+const cliRunner = require('./scripts/cli-runner-client');
 
 const ROOT = __dirname;
 const DATA = path.join(ROOT, 'data');
@@ -36,10 +37,15 @@ function parseJsonLoose(text) {
   return null;
 }
 
-function runNovel(args, opts = {}) {
+async function runNovelOnce(args, opts = {}) {
+  const cwd = opts.cwd || ROOT;
+  const timeoutMs = opts.timeoutMs || 60000;
+  // 首选走独立 runner（规避服务进程内 spawn CLI 退化为退出码 5 的顽疾）；runner 不在则回退进程内 spawn
+  const via = await cliRunner.runnerRun('novel', args, { cwd, timeoutMs });
+  if (via) {
+    return { code: via.code, stdout: via.stdout || '', stderr: via.stderr || '', json: parseJsonLoose(via.stdout || ''), error: via.error || '' };
+  }
   return new Promise((resolve) => {
-    const cwd = opts.cwd || ROOT;
-    const timeoutMs = opts.timeoutMs || 60000;
     const child = spawn(NODE_EXE, [BRIDGE, JSON.stringify(args), cwd], { windowsHide: true, cwd: ROOT });
     let stdout = '', stderr = '', settled = false;
     const finish = (code, extra) => {
@@ -58,6 +64,26 @@ function runNovel(args, opts = {}) {
     child.on('error', err => finish(1, '启动短剧 CLI 失败：' + err.message));
     child.on('close', code => finish(code == null ? 1 : code));
   });
+}
+
+// 即梦 CLI 偶发返回退出码 5 且无任何输出（本项目已知问题，server.js runCliRetry 同源注释：
+// "服务进程直接 spawn 即梦 CLI 时，首次调用成功、随后连续返回退出码 5"）。
+// 重试条件收紧：退出码非 0、完全无输出、无 JSON、非超时（124）——这是 CLI 启动即崩溃的
+// 特征，任务不可能已提交，重试安全；超时与带 JSON 的业务回执一律不重试，防 node run 双重扣费。
+async function runNovel(args, opts = {}) {
+  const attempts = opts.attempts || 3;
+  let last = null;
+  for (let i = 0; i < attempts; i++) {
+    last = await runNovelOnce(args, opts);
+    if (last.code === 0) return last;
+    if (last.json && (last.json.ok === false || last.json.data)) return last;
+    const crashed = last.code !== 124
+      && !(last.stdout || '').trim() && !(last.stderr || '').trim()
+      && !last.json && !last.error;
+    if (!crashed || i === attempts - 1) return last;
+    await new Promise(r => setTimeout(r, 600 * (i + 1)));
+  }
+  return last;
 }
 
 function cliError(r) {
@@ -342,6 +368,7 @@ async function bindRoleImageNode(meta) {
   const r = await runNovel(['node', 'create', '--key', key, '--type', 'image', '--name', '主角参考图', '--asset', `file:${dest}`, '-j'], { cwd, timeoutMs: 180000 });
   if (!cliOk(r)) throw new Error('绑定主角参考图失败：' + cliError(r));
   meta.roleNode = { key, file: '/uploads/' + path.basename(ri.file), name: ri.name || '主角参考图' };
+  meta.roleRefKey = key;
   return key;
 }
 
@@ -365,28 +392,98 @@ async function bindSceneImageNode(meta) {
 
 function pendingAssetKeys(meta) {
   const keys = [];
-  if (!(meta.input && meta.input.roleImage && meta.input.roleImage.file)) keys.push(meta.plan.role.key);
+  // 三视图（穿商品）已生成时，视频参考直接引用三视图，不再生成/绑普通角色卡
+  if (!(meta.input && meta.input.roleImage && meta.input.roleImage.file) && !(meta.threeview && meta.threeview.key && meta.threeview.state === 'done')) keys.push(meta.plan.role.key);
+  // 配角：未传参考图的才需要 AI 生成
+  for (const ex of (meta.plan.extras || [])) {
+    if (!(ex.image && ex.image.file)) keys.push(ex.key);
+  }
   if (!(meta.input && meta.input.sceneImage && meta.input.sceneImage.file)) keys.push(meta.plan.scene.key);
   return keys;
+}
+
+// 配角参考图直绑（原图不重画）
+async function bindExtraImageNode(meta, ex) {
+  const cwd = sidDir(meta.sid);
+  const srcDir = path.join(cwd, 'source');
+  fs.mkdirSync(srcDir, { recursive: true });
+  const srcUpload = path.join(UPLOADS, path.basename(ex.image.file));
+  if (!fs.existsSync(srcUpload)) throw new Error(`找不到配角「${ex.alias}」的参考图，请重新上传`);
+  const ext = path.extname(srcUpload).toLowerCase() || '.png';
+  const dest = path.join(srcDir, `配角${ex.idx}参考图${ext}`);
+  if (!fs.existsSync(dest)) fs.copyFileSync(srcUpload, dest);
+  const r = await runNovel(['node', 'create', '--key', ex.key, '--type', 'image', '--name', `配角${ex.idx}·${ex.alias}参考图`, '--asset', `file:${dest}`, '-j'], { cwd, timeoutMs: 180000 });
+  if (!cliOk(r)) throw new Error(`绑定配角「${ex.alias}」参考图失败：` + cliError(r));
+  return ex.key;
+}
+
+// 确保 CLI 项目与商品原图节点就绪（第 1 步 init 与三视图生成共用）
+async function ensureProjectCore(meta) {
+  const cwd = sidDir(meta.sid);
+  writeProjectFiles(meta);
+  if (!meta.projectId) {
+    const r = await runNovel(['init', '--title', meta.input.title, '-j'], { cwd, timeoutMs: 120000 });
+    if (!cliOk(r)) throw new Error('新建短剧项目失败：' + cliError(r));
+    const d = envObj(r.json);
+    if (!d.projectId) throw new Error('新建短剧项目未返回项目 ID');
+    meta.projectId = d.projectId;
+    meta.projectName = d.name || meta.input.title;
+    meta.canvasUrl = d.url || '';
+  }
+  // 商品原图落到项目 source/ 并直绑（绝不 node run 重画）
+  if (!(meta.productNodes && meta.productNodes.length)) {
+    const srcDir = path.join(cwd, 'source');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const productNodes = [];
+    for (let i = 0; i < meta.images.length; i++) {
+      const img = meta.images[i];
+      const srcUpload = path.join(UPLOADS, path.basename(img.file));
+      if (!fs.existsSync(srcUpload)) throw new Error('找不到已上传的商品图，请重新上传');
+      const ext = path.extname(srcUpload).toLowerCase() || '.png';
+      const destName = `商品图${i + 1}${ext}`;
+      const dest = path.join(srcDir, destName);
+      if (!fs.existsSync(dest)) fs.copyFileSync(srcUpload, dest);
+      const key = i === 0 ? 'product/商品.正面' : `product/商品.图${i + 1}`;
+      const label = i === 0 ? '正面' : `图${i + 1}`;
+      const r = await runNovel(['node', 'create', '--key', key, '--type', 'image', '--name', `商品原图·${label}`, '--asset', `file:${dest}`, '-j'], { cwd, timeoutMs: 180000 });
+      if (!cliOk(r)) throw new Error(`绑定商品图「${img.name}」失败：` + cliError(r));
+      productNodes.push({ key, label, file: '/uploads/' + path.basename(img.file), name: img.name });
+    }
+    meta.productNodes = productNodes;
+  }
+  return cwd;
 }
 
 async function ensureAssetNodes(meta) {
   const role = meta.plan.role;
   const scene = meta.plan.scene;
   const cwd = sidDir(meta.sid);
-  if (meta.input && meta.input.roleImage && meta.input.roleImage.file) {
+  if (meta.threeview && meta.threeview.key && meta.threeview.state === 'done') {
+    // 「主角穿着商品」三视图已生成：视频参考直接引用它，跳过普通角色卡
+    // （三视图失败/生成中不算数：回落到角色卡或直绑图，避免引用空节点）
+  } else if (meta.input && meta.input.roleImage && meta.input.roleImage.file) {
     // 已上传主角参考图：直绑原图，不用图片模型重画（不扣图片积分）
     await bindRoleImageNode(meta);
   } else {
-    const r1 = await runNovel(['node', 'create', '--key', role.key, '--type', 'role', '--name', role.name, '--model', engine.IMAGE_MODEL, '--prompt', role.prompt, '--param', 'ratio=9:16', '-j'], { cwd, timeoutMs: 60000 });
+    // 官方规范：角色无头三视图为 16:9 横构图；场景母版为 16:9 横版（竖屏片也直接挂 16:9）
+    const r1 = await runNovel(['node', 'create', '--key', role.key, '--type', 'role', '--name', role.name, '--model', engine.IMAGE_MODEL, '--prompt', role.prompt, '--param', 'ratio=16:9', '-j'], { cwd, timeoutMs: 60000 });
     if (!cliOk(r1)) throw new Error('创建角色卡失败：' + cliError(r1));
   }
   if (meta.input && meta.input.sceneImage && meta.input.sceneImage.file) {
     // 已上传场景参考图：直绑原图，不重画
     await bindSceneImageNode(meta);
   } else {
-    const r2 = await runNovel(['node', 'create', '--key', scene.key, '--type', 'scene', '--name', scene.name, '--model', engine.IMAGE_MODEL, '--prompt', scene.prompt, '--param', 'ratio=9:16', '-j'], { cwd, timeoutMs: 60000 });
+    const r2 = await runNovel(['node', 'create', '--key', scene.key, '--type', 'scene', '--name', scene.name, '--model', engine.IMAGE_MODEL, '--prompt', scene.prompt, '--param', 'ratio=16:9', '-j'], { cwd, timeoutMs: 60000 });
     if (!cliOk(r2)) throw new Error('创建场景卡失败：' + cliError(r2));
+  }
+  // 配角：传图直绑，否则 AI 生成官方无头三视图卡
+  for (const ex of (meta.plan.extras || [])) {
+    if (ex.image && ex.image.file) {
+      await bindExtraImageNode(meta, ex);
+    } else {
+      const re = await runNovel(['node', 'create', '--key', ex.key, '--type', 'role', '--name', ex.alias, '--model', engine.IMAGE_MODEL, '--prompt', ex.prompt, '--param', 'ratio=16:9', '-j'], { cwd, timeoutMs: 60000 });
+      if (!cliOk(re)) throw new Error(`创建配角「${ex.alias}」角色卡失败：` + cliError(re));
+    }
   }
   meta.assetKeys = pendingAssetKeys(meta);
   meta.assetsModel = engine.IMAGE_MODEL;
@@ -406,7 +503,16 @@ async function ensureVideoNodes(meta) {
   for (const seg of segments) {
     const args = ['node', 'create', '--key', seg.key, '--type', 'video', '--name', seg.name, '--model', meta.input.model, '--prompt-file', `shots/E01.md#S${seg.key.split('S').pop()}`];
     if (seg.useProduct) args.push('--ref', `商品=node:${productKey}`);
-    args.push('--ref', `${meta.plan.role.alias}=node:${meta.plan.role.key}`);
+    // 主角参考：三视图成功用三视图；否则用资产阶段就绪的角色卡/直绑图节点
+    const roleRef = (meta.threeview && meta.threeview.state === 'done' && meta.roleRefKey) ? meta.roleRefKey : meta.plan.role.key;
+    args.push('--ref', `${meta.plan.role.alias}=node:${roleRef}`);
+    // 配角：只绑本段提示词里实际出场的（官方规则：{{别名}} 与 --ref 一一对应，绑而不用反而害一致性）
+    const castList = Array.isArray(seg.cast) ? seg.cast : null;
+    for (const ex of (meta.plan.extras || [])) {
+      if (ex.alias !== meta.plan.role.alias && (!castList || castList.includes(ex.alias))) {
+        args.push('--ref', `${ex.alias}=node:${ex.key}`);
+      }
+    }
     args.push('--ref', `${meta.plan.scene.alias}=node:${meta.plan.scene.key}`);
     args.push('--param', `ratio=${meta.input.ratio}`, '--param', `resolution=${meta.input.resolution}`, '--param', `duration=${seg.duration}`, '-j');
     const r = await runNovel(args, { cwd, timeoutMs: 60000 });
@@ -457,18 +563,30 @@ async function collectAssetsOutputs(meta) {
   const outputs = [];
   const roleName = meta.plan.role.name;
   const sceneName = meta.plan.scene.name;
+  if (meta.threeview && meta.threeview.key && meta.threeview.url) {
+    outputs.push({ key: meta.threeview.key, label: '主角三视图（穿商品）', url: meta.threeview.url, file: path.basename(meta.threeview.url) });
+  }
   if (meta.roleNode && meta.roleNode.file) {
     outputs.push({ key: meta.plan.role.key, label: '主角参考图（上传）', url: meta.roleNode.file, file: path.basename(meta.roleNode.file) });
   }
   if (meta.sceneNode && meta.sceneNode.file) {
     outputs.push({ key: meta.plan.scene.key, label: '场景参考图（上传）', url: meta.sceneNode.file, file: path.basename(meta.sceneNode.file) });
   }
+  for (const ex of (meta.plan.extras || [])) {
+    if (ex.image && ex.image.file) {
+      outputs.push({ key: ex.key, label: `配角「${ex.alias}」参考图（上传）`, url: ex.image.file, file: path.basename(ex.image.file) });
+    }
+  }
   for (const file of castFiles) {
     const base = path.basename(file);
     let key = '', label = base.replace(/\.[^.]+$/, '');
     if (base.startsWith(roleName)) { key = meta.plan.role.key; label = roleName; }
     else if (base.startsWith(sceneName)) { key = meta.plan.scene.key; label = sceneName; }
-    else continue;
+    else {
+      const ex = (meta.plan.extras || []).find(e => base.startsWith(e.alias) || base.includes(`配角${e.idx}`));
+      if (ex) { key = ex.key; label = `配角·${ex.alias}`; }
+      else continue;
+    }
     const url = copyToOutputs(meta.sid, file, path.join('cast', base));
     if (url) outputs.push({ key, label, url, file: base });
   }
@@ -535,7 +653,7 @@ async function handle(req, res, p, helpers) {
       const filePart = parts.find(x => x.filename);
       if (!filePart) return send(res, 400, { ok: false, error: '未收到文件' });
       const ext = path.extname(filePart.filename || '').toLowerCase();
-      if (!['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(ext)) return send(res, 400, { ok: false, error: '只支持上传图片（png/jpg/webp）' });
+      if (!['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.mp4', '.mov', '.mkv', '.avi'].includes(ext)) return send(res, 400, { ok: false, error: '只支持上传图片（png/jpg/webp）或视频（mp4/mov/mkv/avi）' });
       const name = `story_${Date.now()}_${crypto.randomBytes(3).toString('hex')}${ext}`;
       fs.writeFileSync(path.join(UPLOADS, name), filePart.data);
       return send(res, 200, { ok: true, file: '/uploads/' + name, name: filePart.filename || name, size: filePart.data.length });
@@ -563,7 +681,21 @@ async function handle(req, res, p, helpers) {
         if (!fs.existsSync(path.join(UPLOADS, sn))) return send(res, 400, { ok: false, error: '场景参考图不存在，请重新上传' });
         sceneImage = { file: '/uploads/' + sn, name: String(body.sceneImage.name || '场景参考图').slice(0, 80) };
       }
-      const input = engine.normalizeInput(Object.assign({}, body, { images, roleImage, sceneImage }));
+      // 配角（0~4 个）：称呼 + 描述 / 参考图 / 留空 AI 原创生成
+      const characters = [];
+      for (const c of (Array.isArray(body.characters) ? body.characters : []).slice(0, 4)) {
+        const entry = {
+          name: String((c && c.name) || '').trim().slice(0, 12),
+          desc: String((c && c.desc) || '').trim().slice(0, 120)
+        };
+        if (c && c.image && c.image.file) {
+          const cn = path.basename(String(c.image.file));
+          if (!fs.existsSync(path.join(UPLOADS, cn))) return send(res, 400, { ok: false, error: `配角「${entry.name || c.image.name}」的参考图不存在，请重新上传` });
+          entry.image = { file: '/uploads/' + cn, name: String(c.image.name || '配角参考图').slice(0, 80) };
+        }
+        if (entry.name || entry.desc || entry.image) characters.push(entry);
+      }
+      const input = engine.normalizeInput(Object.assign({}, body, { images, roleImage, sceneImage, characters }));
       const plan = engine.buildPlan(input);
       let meta = body.sid && validSid(body.sid) ? loadMeta(body.sid) : null;
       const isNew = !meta;
@@ -574,9 +706,33 @@ async function handle(req, res, p, helpers) {
       if (prevRoleImage !== (roleImage?.file || '')) meta.roleNode = null;
       const prevSceneImage = meta.input?.sceneImage?.file || '';
       if (prevSceneImage !== (sceneImage?.file || '')) meta.sceneNode = null;
+      // 商品图 / 商品名 / 主角描述变化后，旧的商品绑定与「穿商品三视图」失效，需重新绑定/生成
+      const prodKeyOf = (arr) => (arr || []).map(x => x.file).join('|');
+      if (prodKeyOf(meta.images) !== prodKeyOf(images)
+        || (meta.input?.productName || '') !== (input.productName || '')
+        || (meta.input?.protagonistCustom || '') !== (input.protagonistCustom || '')) {
+        meta.productNodes = null;
+        meta.threeview = null;
+        meta.roleRefKey = null;
+      }
       meta.input = input;
       meta.images = images.map(x => ({ file: x.file, name: x.name }));
       meta.plan = plan;
+      // 配角「形象预览」回填：已生成预览且这次没传新参考图时，以预览图为准（直绑原图，不再盲生成）
+      // 用户在前端传了新图则传图优先；用户删除配角后按称呼匹配，避免错位
+      const etv = meta.extraThreeviews || {};
+      (meta.plan.extras || []).forEach((ex, i) => {
+        const st = etv[i + 1];
+        const uploaded = input.characters && input.characters[i] && input.characters[i].image;
+        if (st && st.state === 'done' && st.uploadFile && !uploaded) {
+          const sameName = !st.name || !input.characters[i]?.name || st.name === input.characters[i].name;
+          if (sameName) {
+            ex.image = { file: st.uploadFile, name: '配角形象预览' };
+            ex.key = `cast/配角${i + 1}.参考`;
+            meta.input.characters[i] = Object.assign({}, meta.input.characters[i] || { name: ex.alias, desc: ex.desc }, { image: ex.image });
+          }
+        }
+      });
       meta.status = Object.assign(defaultStatus(), {
         // 重新生成剧情时，已建项目和商品绑定保留，其余生成结果重置
         init: meta.projectId ? { state: 'done', error: '' } : { state: 'idle', error: '' }
@@ -600,7 +756,202 @@ async function handle(req, res, p, helpers) {
     const sid = u.searchParams.get('sid');
     const meta = loadMeta(sid);
     if (!meta) return send(res, 404, { ok: false, error: '项目不存在' });
+    // 运行中实时计算 x/y 进度（读产出目录，不落盘）：资产数 cast/ 新图，视频数 out/E01 分段文件
+    try {
+      const cwd = sidDir(meta.sid);
+      if (meta.status.assets?.state === 'running' && meta.status.assets.startedAt) {
+        const total = (meta.assetKeys || []).length;
+        const castDir = path.join(cwd, 'cast');
+        const done = total ? ((listFiles(castDir, ['.png', '.jpg', '.jpeg', '.webp']) || [])
+          .filter(f => fs.statSync(f).mtimeMs > meta.status.assets.startedAt - 5000)).length : 0;
+        meta.status.assets = Object.assign({}, meta.status.assets, { progress: { done: Math.min(done, total), total } });
+      }
+      if (meta.status.videos?.state === 'running') {
+        const segs = meta.videoSegments || [];
+        const outDir = path.join(cwd, 'out', 'E01');
+        const files = (listFiles(outDir, ['.mp4', '.mov', '.webm']) || []).map(f => path.basename(f).toLowerCase());
+        const done = segs.filter(s => {
+          const code = s.key.split('/').pop().toLowerCase();
+          return files.includes(code + '.mp4') || files.some(f => f.startsWith(code) && /\.(mp4|mov|webm)$/.test(f));
+        }).length;
+        meta.status.videos = Object.assign({}, meta.status.videos, { progress: { done, total: segs.length } });
+      }
+    } catch {}
     return send(res, 200, { ok: true, project: meta });
+  }
+
+  // 「主角穿着商品」/「配角形象」官方无头三视图：生成后自动替换视频生成的角色参考
+  // body.extraIdx >= 1 时为第 extraIdx 个配角生成形象预览（不穿商品）；否则为主角穿商品三视图
+  if (p === '/api/story/threeview' && req.method === 'POST') {
+    let errSid = '';
+    let extraIdx = 0;
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      errSid = body.sid;
+      extraIdx = Math.max(0, Math.min(4, Number(body.extraIdx) || 0));
+      const meta = loadMeta(body.sid);
+      if (!meta || !meta.plan) return send(res, 400, { ok: false, error: '请先上传商品图并生成剧情分镜' });
+      if (!meta.input.productName) return send(res, 400, { ok: false, error: '请先填写商品名' });
+      if (!meta.images.length) return send(res, 400, { ok: false, error: '请先上传商品图' });
+      const ex = extraIdx ? (meta.plan.extras || [])[extraIdx - 1] : null;
+      if (extraIdx && !ex) return send(res, 400, { ok: false, error: '该配角不存在，请先在第 2 步添加' });
+      if (!extraIdx && meta.threeview && meta.threeview.state === 'running') return send(res, 409, { ok: false, error: '三视图正在生成中，请稍候' });
+      if (extraIdx) {
+        const st = (meta.extraThreeviews || {})[extraIdx];
+        if (st && st.state === 'running') return send(res, 409, { ok: false, error: `配角「${ex.alias}」的形象正在生成中，请稍候` });
+      }
+      // 自动补齐第 1 步：建项目 + 绑商品原图（不扣积分），主角三视图要用商品原图作参考
+      const cwd = await ensureProjectCore(meta);
+      let roleRefArgs = [];
+      let prompt = '';
+      let tvKey = '';
+      let nodeName = '';
+      if (extraIdx) {
+        prompt = ex.prompt;
+        tvKey = `cast/配角${extraIdx}.三视图`;
+        nodeName = `配角${extraIdx}·${ex.alias}形象预览`;
+      } else {
+        const ri = meta.input.roleImage;
+        if (ri && ri.file) {
+          const srcUpload = path.join(UPLOADS, path.basename(ri.file));
+          if (!fs.existsSync(srcUpload)) throw new Error('主角参考图不存在，请重新上传');
+          const srcDir = path.join(cwd, 'source');
+          fs.mkdirSync(srcDir, { recursive: true });
+          const ext = path.extname(srcUpload).toLowerCase() || '.png';
+          const dest = path.join(srcDir, `主角参考图${ext}`);
+          if (!fs.existsSync(dest)) fs.copyFileSync(srcUpload, dest);
+          roleRefArgs = ['--ref', `主角原图=file:${dest}`];
+        }
+        tvKey = 'cast/主角.商品三视图';
+        prompt = engine.buildThreeViewPrompt(meta.input);
+        nodeName = '主角商品三视图';
+      }
+      const args = ['node', 'create', '--key', tvKey, '--type', 'role', '--name', nodeName,
+        '--model', engine.IMAGE_MODEL, '--prompt', prompt,
+        ...(extraIdx ? [] : ['--ref', `商品=node:${meta.productNodes[0].key}`]), ...roleRefArgs,
+        '--param', 'ratio=16:9', '-j'];
+      const r = await runNovel(args, { cwd, timeoutMs: 120000 });
+      if (!cliOk(r)) throw new Error('创建三视图节点失败：' + cliError(r));
+      const startedAt = Date.now();
+      if (extraIdx) {
+        meta.extraThreeviews = meta.extraThreeviews || {};
+        meta.extraThreeviews[extraIdx] = { state: 'running', key: tvKey, url: '', uploadFile: '', name: ex.alias, error: '', startedAt, finishedAt: null };
+      } else {
+        meta.threeview = { state: 'running', key: tvKey, url: '', error: '', startedAt, finishedAt: null };
+        meta.roleRefKey = tvKey;
+      }
+      saveMeta(meta);
+      const sid = meta.sid;
+      (async () => {
+        try {
+          const r2 = await runNovel(['node', 'run', '--key', tvKey, '--wait', '240', '--out', 'cast/', '-j'], { cwd: sidDir(sid), timeoutMs: 400000 });
+          const fresh = loadMeta(sid);
+          if (!fresh) return;
+          if (!cliOk(r2)) throw new Error('生成三视图失败：' + cliError(r2));
+          const d = envObj(r2.json);
+          const items = Array.isArray(d.items) ? d.items : [];
+          const bad = items.find(it => it.status === 'failed');
+          if (bad) throw new Error('三视图生成失败：' + (bad.error || bad.error_message || bad.status));
+          // 找 cast/ 下生成时间晚于提交的产出图
+          const outDir = path.join(sidDir(sid), 'cast');
+          const files = (listFiles(outDir, ['.png', '.jpg', '.jpeg', '.webp']) || [])
+            .map(f => ({ f, m: fs.statSync(f).mtimeMs }))
+            .filter(x => x.m > startedAt - 5000)
+            .sort((a, b) => b.m - a.m);
+          if (!files.length) throw new Error('三视图生成完成但未找到产出图');
+          const url = copyToOutputs(sid, files[0].f, path.join('cast', path.basename(files[0].f)));
+          if (extraIdx) {
+            // 产出图同时落到 uploads/ 作为「已确认参考图」，后续资产阶段直绑原图、不重复生成
+            const upName = `extra${extraIdx}_threeview_${Date.now()}${path.extname(files[0].f).toLowerCase() || '.png'}`;
+            fs.copyFileSync(files[0].f, path.join(UPLOADS, upName));
+            const uploadFile = '/uploads/' + upName;
+            fresh.extraThreeviews = fresh.extraThreeviews || {};
+            fresh.extraThreeviews[extraIdx] = { state: 'done', key: tvKey, url: url || '', uploadFile, name: ex.alias, error: '', startedAt, finishedAt: Date.now() };
+            // 写回主角数据：input.characters 与 plan.extras 同步直绑
+            if (fresh.input && Array.isArray(fresh.input.characters) && fresh.input.characters[extraIdx - 1]) {
+              fresh.input.characters[extraIdx - 1].image = { file: uploadFile, name: '配角形象预览' };
+            }
+            if (fresh.plan && Array.isArray(fresh.plan.extras) && fresh.plan.extras[extraIdx - 1]) {
+              fresh.plan.extras[extraIdx - 1].image = { file: uploadFile, name: '配角形象预览' };
+              fresh.plan.extras[extraIdx - 1].key = `cast/配角${extraIdx}.参考`;
+            }
+          } else {
+            fresh.threeview = { state: 'done', key: tvKey, url: url || '', error: '', startedAt, finishedAt: Date.now() };
+            fresh.roleRefKey = tvKey;
+          }
+          saveMeta(fresh);
+        } catch (err) {
+          const fresh = loadMeta(sid);
+          if (fresh) {
+            if (extraIdx) {
+              fresh.extraThreeviews = fresh.extraThreeviews || {};
+              fresh.extraThreeviews[extraIdx] = Object.assign({}, fresh.extraThreeviews[extraIdx], { state: 'error', error: String(err.message || err), finishedAt: Date.now() });
+            } else {
+              fresh.threeview = Object.assign({}, fresh.threeview, { state: 'error', error: String(err.message || err), finishedAt: Date.now() });
+              // 失败后清掉主角参考指向，回落到角色卡/直绑图，避免视频引用空节点
+              fresh.roleRefKey = null;
+            }
+            saveMeta(fresh);
+          }
+        }
+      })();
+      return send(res, 200, { ok: true, project: meta });
+    } catch (e) {
+      if (errSid) {
+        const m = loadMeta(errSid);
+        if (m) {
+          if (extraIdx) {
+            m.extraThreeviews = m.extraThreeviews || {};
+            if (m.extraThreeviews[extraIdx] && m.extraThreeviews[extraIdx].state === 'running') {
+              m.extraThreeviews[extraIdxNum] = Object.assign({}, m.extraThreeviews[extraIdxNum], { state: 'error', error: String(e.message || e), finishedAt: Date.now() });
+              saveMeta(m);
+            }
+          } else if (m.threeview && m.threeview.state === 'running') {
+            m.threeview = Object.assign({}, m.threeview, { state: 'error', error: String(e.message || e), finishedAt: Date.now() });
+            saveMeta(m);
+          }
+        }
+      }
+      return send(res, 400, { ok: false, error: e.message || String(e) });
+    }
+  }
+
+  if (p === '/api/story/threeview' && req.method === 'GET') {
+    const u = new URL(req.url, 'http://local');
+    const meta = loadMeta(u.searchParams.get('sid'));
+    if (!meta) return send(res, 404, { ok: false, error: '项目不存在' });
+    return send(res, 200, {
+      ok: true,
+      threeview: meta.threeview || { state: 'idle', key: '', url: '', error: '' },
+      extraThreeviews: meta.extraThreeviews || {},
+      roleRefKey: meta.roleRefKey || ''
+    });
+  }
+
+  // 清除配角形象预览：回到「按描述生成 / AI 原创」状态（extraIdx >= 1）
+  if (p === '/api/story/threeview/clear' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const extraIdx = Math.max(0, Math.min(4, Number(body.extraIdx) || 0));
+      const meta = loadMeta(body.sid);
+      if (!meta) return send(res, 404, { ok: false, error: '项目不存在' });
+      if (!extraIdx) return send(res, 400, { ok: false, error: '缺少配角序号' });
+      const st = (meta.extraThreeviews || {})[extraIdx];
+      if (meta.extraThreeviews) delete meta.extraThreeviews[extraIdx];
+      const drop = img => !!(img && st && img.file === st.uploadFile);
+      if (meta.input && Array.isArray(meta.input.characters) && meta.input.characters[extraIdx - 1]
+        && drop(meta.input.characters[extraIdx - 1].image)) {
+        meta.input.characters[extraIdx - 1].image = null;
+      }
+      if (meta.plan && Array.isArray(meta.plan.extras) && meta.plan.extras[extraIdx - 1]) {
+        const ex = meta.plan.extras[extraIdx - 1];
+        if (drop(ex.image)) { ex.image = null; ex.key = `cast/配角${extraIdx}.默认`; }
+      }
+      saveMeta(meta);
+      return send(res, 200, { ok: true });
+    } catch (e) {
+      return send(res, 400, { ok: false, error: e.message || String(e) });
+    }
   }
 
   if (p === '/api/story/init' && req.method === 'POST') {
@@ -613,36 +964,7 @@ async function handle(req, res, p, helpers) {
       if (meta.status.init?.state === 'running') return send(res, 409, { ok: false, error: '正在创建项目中，请稍候' });
       meta.status.init = { state: 'running', error: '' };
       saveMeta(meta);
-      const cwd = sidDir(meta.sid);
-      writeProjectFiles(meta);
-      if (!meta.projectId) {
-        const r = await runNovel(['init', '--title', meta.input.title, '-j'], { cwd, timeoutMs: 120000 });
-        if (!cliOk(r)) throw new Error('新建短剧项目失败：' + cliError(r));
-        const d = envObj(r.json);
-        if (!d.projectId) throw new Error('新建短剧项目未返回项目 ID');
-        meta.projectId = d.projectId;
-        meta.projectName = d.name || meta.input.title;
-        meta.canvasUrl = d.url || '';
-      }
-      // 商品原图落到项目 source/ 并直绑（绝不 node run 重画）
-      const srcDir = path.join(cwd, 'source');
-      fs.mkdirSync(srcDir, { recursive: true });
-      const productNodes = [];
-      for (let i = 0; i < meta.images.length; i++) {
-        const img = meta.images[i];
-        const srcUpload = path.join(UPLOADS, path.basename(img.file));
-        if (!fs.existsSync(srcUpload)) throw new Error('找不到已上传的商品图，请重新上传');
-        const ext = path.extname(srcUpload).toLowerCase() || '.png';
-        const destName = `商品图${i + 1}${ext}`;
-        const dest = path.join(srcDir, destName);
-        if (!fs.existsSync(dest)) fs.copyFileSync(srcUpload, dest);
-        const key = i === 0 ? 'product/商品.正面' : `product/商品.图${i + 1}`;
-        const label = i === 0 ? '正面' : `图${i + 1}`;
-        const r = await runNovel(['node', 'create', '--key', key, '--type', 'image', '--name', `商品原图·${label}`, '--asset', `file:${dest}`, '-j'], { cwd, timeoutMs: 180000 });
-        if (!cliOk(r)) throw new Error(`绑定商品图「${img.name}」失败：` + cliError(r));
-        productNodes.push({ key, label, file: '/uploads/' + path.basename(img.file), name: img.name });
-      }
-      meta.productNodes = productNodes;
+      const cwd = await ensureProjectCore(meta);
       if (meta.input?.roleImage?.file) await bindRoleImageNode(meta);
       if (meta.input?.sceneImage?.file) await bindSceneImageNode(meta);
       // 主角图与场景图都直绑时，第 2 步无需生成，直接标记完成
@@ -746,6 +1068,8 @@ async function handle(req, res, p, helpers) {
       }
       if (action === 'estimate') {
         if (meta.status.videos.state === 'running') return send(res, 409, { ok: false, error: '视频正在生成中' });
+        // 报价前把资产节点与视频节点都建好（node create 不扣积分），这样才能在生成前给出完整报价
+        await ensureAssetNodes(meta);
         await ensureVideoNodes(meta);
         const est = await estimateKeys(meta, ['E01/']);
         meta.status.videos = { state: 'idle', price: est.price, balance: est.balance, affordable: est.affordable, error: '', segments: meta.status.videos?.segments || [] };
@@ -811,7 +1135,7 @@ async function handle(req, res, p, helpers) {
       const outFile = path.join(cwd, 'out', 'E01.mp4');
       const args = ['compose', '--out', outFile];
       for (const c of clips) args.push('--clip', c);
-      if (srtText) args.push('--srt', srtFile);
+      if (srtText) { args.push('--srt', srtFile, '--even-volume'); }
       const r = await runNovel(args, { cwd, timeoutMs: 300000 });
       if (r.code !== 0 || !fs.existsSync(outFile)) throw new Error('合成成片失败：' + cliError(r));
       const url = copyToOutputs(meta.sid, outFile, path.join('out', 'E01.mp4'));

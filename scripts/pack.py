@@ -29,6 +29,7 @@ FILES = [
     'story-service.js',
     'vision.js',
     'prompt-ai.js',
+    'drama.js',
     'templates.js',
     'analyze_assets.py',
     'extract_frames.py',

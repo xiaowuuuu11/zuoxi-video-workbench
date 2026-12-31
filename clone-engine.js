@@ -123,6 +123,62 @@ function normResolution(res) {
   return s.toUpperCase().replace(/\s+/g, '');
 }
 
+// 把 RunningHub「剧本还原」的 Markdown 剧本解析成 analysis.video 结构（供 buildClonePrompt 使用）。
+// 剧本无精确时间戳，分镜按镜头数在原片时长上均分；景别/机位从镜头文字里提取。
+function analysisFromScript(scriptText, srcDuration) {
+  const text = String(scriptText || '');
+  if (!text.trim()) return null;
+  const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const cutSection = (startRe) => {
+    const m = new RegExp(startRe + '([\\s\\S]*?)(?=\\n#{1,3}\\s|\\n##\\s|$)').exec(text);
+    return m ? m[1].trim() : '';
+  };
+  // 故事梗概
+  const synopsis = clean(cutSection('##\\s*故事梗概\\s*')).replace(/^[:：\s]*/, '');
+  // 人设卡片（第一个【xxx】角色名行）
+  const personaSec = cutSection('人设卡片');
+  const personaMatch = /\u3010([^\u3011]+)\u3011([\s\S]*)/.exec(personaSec || '');
+  const persona = personaMatch ? `${personaMatch[1]}：${clean(personaMatch[2]).slice(0, 200)}` : clean(personaSec).slice(0, 200);
+  // 场景环境（△【场景环境】… 或 【场景环境】…）
+  const sceneMatch = /[△]?\s*\u3010场景环境\u3011([^\n]+)/.exec(text);
+  const scene = sceneMatch ? clean(sceneMatch[1]) : '';
+  // 镜头行：以 △ 开头、且不是【场景环境】的行
+  const shotLines = text.split('\n')
+    .map(l => l.trim())
+    .filter(l => l.startsWith('△') && !l.includes('【场景环境】'))
+    .map(l => clean(l.replace(/^△\s*/, '')).replace(/^[:：\s]*/, ''))
+    .filter(Boolean);
+  const dur = Math.max(1, Number(srcDuration) || 0);
+  const camRe = /(大特写|特写|近景|中近景|中景|中全景|全景|远景|大远景|俯拍|仰拍|过肩|跟拍|环绕|推镜|拉镜|摇镜|移镜|手持|固定机位|跟随镜头|第一人称)/;
+  const n = shotLines.length;
+  const seg = n ? dur / n : dur;
+  const round1 = x => Math.round(Number(x) * 10) / 10;
+  const shots = shotLines.map((line, i) => {
+    const camM = camRe.exec(line);
+    return {
+      start: round1(i * seg),
+      end: round1(Math.min(dur, (i + 1) * seg)),
+      action: line,
+      camera: camM ? camM[1] : '',
+      transition: ''
+    };
+  });
+  return {
+    duration: dur > 0 ? round1(dur) : null,
+    ratio: '',
+    summary: synopsis || persona || '根据还原剧本逐镜复刻',
+    scene: scene || '',
+    tone: '真人实拍质感，自然生活光，光线柔和',
+    pace: n > 2 ? '镜头切换干脆，节奏贴合原片' : '',
+    editRhythm: n > 2 ? '按原片分镜节奏逐镜推进' : '',
+    sound: '',
+    persona: persona || '',
+    scriptSource: 'runninghub-drama-script',
+    shots
+  };
+}
+
+
 // 比例转成「9:16 竖屏」「16:9 横屏」「1:1 方形」，不再一律写竖屏
 function ratioFrameText(ratio) {
   const r = String(ratio || '9:16').trim();
@@ -650,4 +706,4 @@ function compactPrompt(prompt, maxLen) {
   return { prompt: head.slice(0, maxLen - tail.length) + '\n…\n' + tail, compacted: true };
 }
 
-module.exports = { analyzeAssets, autoDuration, clampDuration, imageRefLimit, buildClonePrompt, compactPrompt, loadTemplate };
+module.exports = { analyzeAssets, autoDuration, clampDuration, imageRefLimit, buildClonePrompt, compactPrompt, loadTemplate, analysisFromScript };

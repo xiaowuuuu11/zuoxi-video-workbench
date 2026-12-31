@@ -88,13 +88,20 @@ Write-Host "本地服务地址：http://127.0.0.1:$Port/" -ForegroundColor DarkG
 Write-Host "使用期间请保持此窗口开启，关闭窗口即停止服务。" -ForegroundColor DarkGray
 Write-Host ""
 
-$openPage = Join-Path $Root "open-page.bat"
-$openedOnce = $false
+# 即梦 CLI 常驻 runner（scripts/cli-runner.js）：服务进程内 spawn CLI 会退化（退出码 5），
+# CLI 调用统一转发给这个独立进程（127.0.0.1:8767）；已在跑时新实例会静默退出（单实例）。
+Start-Process -FilePath $nodeExe -ArgumentList "scripts\cli-runner.js" -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+
+# 桌面启动页（scripts/splash.ps1）：独立进程显示真实启动进度，服务与 CLI 就绪后
+# 自动打开工作台页面并淡出关闭；WPF 兜底失败时它自己会直接开浏览器。
+# 取代旧 open-page.bat 的"傻等 3 秒开页"逻辑。
+$splash = Join-Path $Root "scripts\splash.ps1"
+if (Test-Path $splash) {
+  Start-Process powershell.exe -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$splash`"") -WindowStyle Hidden | Out-Null
+  Start-Sleep -Milliseconds 500
+}
+
 while ($true) {
-  if (!$openedOnce -and (Test-Path $openPage)) {
-    Start-Process -FilePath $openPage -WorkingDirectory $Root -WindowStyle Minimized | Out-Null
-    $openedOnce = $true
-  }
   & $nodeExe server.js
   $code = $LASTEXITCODE
   if ($code -eq 42) {

@@ -145,11 +145,24 @@ async function init() {
   initSidebarCollapsed();
   initAccountTab();
   bindEvents();
+  // 先恢复上次停留的页面（hash → localStorage → 服务端记忆 → 默认复刻页），再加载各板块数据
+  const valid = ['clone', 'story', 'history', 'usage', 'template', 'account'];
+  let initial = (location.hash || '').replace('#', '');
+  if (!valid.includes(initial)) {
+    try { initial = localStorage.getItem('zxwb_view') || ''; } catch { initial = ''; }
+  }
+  if (!valid.includes(initial)) {
+    // 浏览器存储没记住（如内置预览面板会清空）→ 问服务端要上次停留的页面
+    api('/api/ui/state', { timeoutMs: 3000 }).then(r => {
+      const v = r.view || '';
+      const cur = (location.hash || '').replace('#', '');
+      if (valid.includes(v) && !valid.includes(cur)) switchView(v);
+    }).catch(() => {});
+    initial = 'clone';
+  }
+  switchView(initial);
   await Promise.all([loadConfig(), loadModels(), loadAccount(), loadCanvas(), loadTemplate(), loadJobs()]);
   if (window.initClone) window.initClone();
-  const initial = (location.hash || '').replace('#', '');
-  const valid = ['clone', 'story', 'history', 'usage', 'template', 'account'];
-  switchView(valid.includes(initial) ? initial : 'clone');
 }
 
 async function loadConfig() {
@@ -1158,6 +1171,8 @@ function switchView(view) {
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   $('sidebar').classList.remove('open');
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+  try { localStorage.setItem('zxwb_view', view); } catch {}
+  try { post('/api/ui/state', { view }, { timeoutMs: 3000 }).catch(() => {}); } catch {}
   if (view === 'history') loadJobs();
   if (view === 'usage') loadJobs();
   if (view === 'account') {

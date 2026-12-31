@@ -11,9 +11,52 @@ function readLegacyFull() {
   try { return fs.readFileSync(LEGACY_FULL_FILE, 'utf8'); } catch { return ''; }
 }
 
+// 剧情模式：适合有情节推进、多节拍动作的叙事/纪实短视频（比深度捕捉多了「人物固有资产」「特殊约束」，分镜标题写景别机位）
+function storyTemplate() {
+  return {
+    id: 'clone-story',
+    name: '剧情模式',
+    kind: 'dna',
+    scene: '剧情 / 叙事类短视频提示词格式',
+    modelHint: '剧情模式 · ≤15000 字',
+    desc: '剧情模式格式：全局视听DNA（8 项）+ 拉片段（人物固有资产、固定锚点、起始衔接、带景别机位标题的按秒分镜、结束交接、特殊约束）。适合有表演与情节的剧情/纪实类视频。',
+    content: [
+      '全局视听DNA：',
+      '画幅与载体：{{画幅}}，成片分辨率{{分辨率}}，总时长{{总时长}}秒，单拉片段（0-{{模型时长}}秒）。',
+      '视频类型与媒介：{{视频类型与媒介}}。',
+      '核心主体资产：{{核心主体资产}}。',
+      '场景与世界规则：{{场景与世界规则}}。',
+      '全片色调与光影弧线：{{全片色调与光影弧线}}。',
+      '影像质感与镜头语法：{{影像质感与镜头语法}}。',
+      '剪辑与节奏：{{剪辑与节奏}}。',
+      '声音基调：{{声音基调}}。',
+      '',
+      '拉片段 01｜原片 {{原片时间范围}}｜模型时长 {{模型时长}}秒',
+      '【人物固有资产】',
+      '{{人物固有资产}}',
+      '【拉片段固定锚点】',
+      '{{拉片段固定锚点}}',
+      '【起始衔接状态】',
+      '{{起始衔接状态}}',
+      '',
+      '{{起止时间}}｜{{本段镜头标题}}',
+      '画面主体与表演：{{本段画面主体与表演}}。',
+      '镜头调度：{{本段镜头调度}}。',
+      '影像渲染：{{本段影像渲染}}。',
+      '声音叙事：{{本段声音叙事}}。',
+      '',
+      '【结束交接状态】',
+      '{{结束交接状态}}',
+      '【特殊约束】',
+      '{{特殊约束}}'
+    ].join('\n')
+  };
+}
+
 // 各模型官方提示词格式（按模型家族/版本整理，供用户选用；均为占位符模板，随素材自动填充）
 function officialTemplates() {
   return [
+    storyTemplate(),
     {
       id: 'object-swap-official',
       name: '物体替换专用精简格式',
@@ -161,6 +204,17 @@ function normalizeStore(store) {
     const exists = items.find(x => x.id === p.id);
     if (!exists) items.push({ ...p, content: p.content || '全局视听DNA：\n{{视频类型与风格定位}}' });
   }
+  // 深度捕捉文案：迁移到与最新参考提示词一致的结构（去掉多余的「全局视听DNA」「人物/动物固有资产」「特殊约束」段落，
+  // 并改为按字段注入；仅当仍是旧版原始模板时自动升级，不影响用户自行改写的模板）
+  const depthTpl = items.find(x => x.id === 'clone-depth');
+  if (depthTpl && typeof depthTpl.content === 'string') {
+    depthTpl.content = depthTpl.content.replace('原片实拍分辨率{{分辨率}}', '成片分辨率{{分辨率}}');
+    const legacyShape = depthTpl.content.includes('全局视听DNA') && depthTpl.content.includes('【人物/动物固有资产】');
+    if (legacyShape) {
+      const fresh = readLegacyFull();
+      if (fresh && fresh.trim()) depthTpl.content = fresh;
+    }
+  }
   // 官方格式模板随版本更新同步正文（避免旧模板残留）
   const officialIds = new Set(officialTemplates().map(p => p.id));
   for (const p of presets) {
@@ -169,6 +223,10 @@ function normalizeStore(store) {
     if (cur) Object.assign(cur, p, { id: p.id });
   }
   items = items.filter(x => x && x.id && typeof x.content === 'string');
+  // 头部模板固定靠前，便于在复刻页直接选到
+  const headIds = ['clone-depth', 'clone-story'];
+  const head = headIds.map(id => items.find(x => x.id === id)).filter(Boolean);
+  items = [...head, ...items.filter(x => !headIds.includes(x.id))];
   let activeId = store?.activeId;
   if (!activeId || !items.some(x => x.id === activeId)) activeId = items[0]?.id || 'clone-depth';
   return { activeId, items };

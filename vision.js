@@ -48,7 +48,7 @@ async function chat(v, opts) {
         model: j.model || v.model
       };
     } catch (e) {
-      return { ok: false, error: e.name === 'AbortError' ? '豆包接口超时（120 秒）' : (e.message || String(e)) };
+      return { ok: false, error: e.name === 'AbortError' ? `豆包接口超时（${Math.round(timeoutMs / 1000)} 秒）` : (e.message || String(e)) };
     } finally {
       clearTimeout(timer);
     }
@@ -106,19 +106,21 @@ function downscaleForVision(files, timeoutMs = 30000) {
 
 function buildSystemPrompt(withImages, withVideo) {
   const parts = ['你是电商短视频爆款复刻的素材分析导演。你要看图、看参考视频抽帧，用中文输出严格 JSON（不要 markdown 代码块）。'];
+  const videoSchema = '{ "genre": "视频类型与媒介定位（如：秋日复古风童装针织穿搭展示短视频，暖调治愈实拍质感，氛围美学一句话）", "subjects": "原视频人物(成片要替换)", "scene": "拍摄环境/背景与整体空间", "sceneRule": "贯穿全片的场景清单与切换顺序+窗外/背景随镜头的变化", "tone": "色调与光影弧线（光源、主色调、阴影质感、收尾）", "cameraGrammar": "运镜与镜头语法（有哪些运镜：固定/摇/移/拉远等，焦段、景深、稳定性）", "editRhythm": "剪辑与节奏（切换频率、转场方式、节奏氛围）", "sound": "声音基调（配乐风格、环境声/动作音效、有无对白）", "continuity": "跨片段连续规则（五官发型穿搭一致性、光线与音乐连续性、保留的前景元素）", "firstFrame": "开篇第一帧具体画面（地点、人物姿态与画面落点）", "lastFrame": "收尾定格画面与声音收束", "summary": "整体内容一句话", "shots": [ { "start": 0, "end": 3, "scene": "本镜头的具体场景/背景/窗外景观", "lighting": "本镜头的入光方向、光线色调与材质氛围", "action": "具体动作/姿态/表情/互动（写清起始姿态到结束动作）", "camera": "景别/机位/焦段/运镜", "transition": "转场（如 硬切 / 无）", "sound": "本镜头的声音细节（音乐+脚步声/衣物摩擦/物品声等）" } ], "pace": "剪辑节奏", "bgm": "配乐与声音概况" }';
   if (withImages && withVideo) {
     parts.push('JSON 结构（先输出 video，再输出 images，确保视频分镜完整不被截断）：');
-    parts.push('{ "video": { "summary": "整体内容一句话", "subject": "原视频人物(成片要替换)", "scene": "拍摄环境/背景与光线", "shots": [ { "start": 0, "end": 3, "action": "具体动作/姿态/表情/互动", "camera": "景别/机位/运镜", "transition": "转场或 无" } ], "pace": "剪辑节奏", "bgm": "未知" }, "images": [ { "index": 1, "usage": "upper|portrait|flatlay|scene|other", "usageLabel": "上身图/穿搭图|人物大头照|服装平铺图|场景/背景参考|其他参考图", "subject": "人物五官发型/商品主体特征(不含货号)", "outfit": "精确穿搭：品类/颜色/版型/领帽/面料/绗缝/拉链/口袋/图案/鞋包", "scene": "背景", "style": "光线色调画质" } ] }');
+    parts.push('{ "video": ' + videoSchema + ', "images": [ { "index": 1, "usage": "upper|portrait|flatlay|scene|other", "usageLabel": "上身图/穿搭图|人物大头照|服装平铺图|场景/背景参考|其他参考图", "subject": "人物五官发型/商品主体特征(不含货号)", "outfit": "精确穿搭：品类/颜色/版型/领帽/面料/绗缝/拉链/口袋/图案/鞋包", "scene": "背景", "style": "光线色调画质" } ] }');
   } else if (withImages) {
     parts.push('JSON 结构：{ "images": [ { "index": 图片序号整数, "usage": "upper|portrait|flatlay|scene|other", "usageLabel": "上身图/穿搭图|人物大头照|服装平铺图|场景/背景参考|其他参考图", "subject": "人物五官发型/商品主体特征(不含货号)", "outfit": "精确穿搭：品类/颜色/版型/领帽/面料/绗缝/拉链/口袋/图案/鞋包", "scene": "背景", "style": "光线色调画质" } ] }');
   } else {
-    parts.push('JSON 结构：{ "video": { "summary": "整体内容一句话", "subject": "原视频人物(成片要替换)", "scene": "拍摄环境/背景与光线", "shots": [ { "start": 0, "end": 3, "action": "具体动作/姿态/表情/互动", "camera": "景别/机位/运镜", "transition": "转场或 无" } ], "pace": "剪辑节奏", "bgm": "未知" } }');
+    parts.push('JSON 结构：{ "video": ' + videoSchema + ' }');
   }
   parts.push('硬性要求：');
   if (withImages) parts.push('1. images 数组必须包含请求里每一张“参考图片 N”，index 必须等于 N（原样整数），严禁合并相似图、严禁漏图、严禁改序号。');
   parts.push('2. 衣服颜色必须是服装真实颜色，严禁把白底/棚拍背景色写成衣服颜色（白底上的黑衣服就写黑色）；只客观描述看到的细节，不要把货号/文件名写进 subject。');
-  if (withVideo) parts.push('3. video.shots 的 start/end 按抽帧时间戳推断，覆盖 0 到视频总时长，动作写具体。');
-  parts.push('文字精炼准确（每图 outfit 约 60–110 字、subject 约 30–50 字），保证 JSON 完整闭合。');
+  if (withVideo) parts.push('3. video.shots 的 start/end 按抽帧时间戳推断，覆盖 0 到视频总时长，动作写具体：每镜的场景/光影/声音必须写该镜头特有的细节，不要每镜写同一句。');
+  parts.push('4. genre/tone/cameraGrammar/editRhythm/sound/continuity/firstFrame/lastFrame 面向视频生成提示词，用自然、具体的中文描述，不要写“参考视频”这类元指令。');
+  parts.push('文字精炼准确（每图 outfit 约 60–110 字、subject 约 30–50 字；video 各字段每项约 20–80 字），保证 JSON 完整闭合。');
   return parts.join('\n');
 }
 
@@ -304,11 +306,23 @@ function mergeAnalysis(analysis, vdata, meta = {}) {
     if (v.scene) analysis.video.scene = v.scene;
     if (v.pace) analysis.video.pace = v.pace;
     if (v.bgm) analysis.video.bgm = v.bgm;
+    if (v.genre) analysis.video.genre = String(v.genre).trim();
+    if (v.sceneRule) analysis.video.sceneRule = String(v.sceneRule).trim();
+    if (v.tone) analysis.video.tone = String(v.tone).trim();
+    if (v.cameraGrammar) analysis.video.cameraGrammar = String(v.cameraGrammar).trim();
+    if (v.editRhythm) analysis.video.editRhythm = String(v.editRhythm).trim();
+    if (v.sound) analysis.video.sound = String(v.sound).trim();
+    if (v.continuity) analysis.video.continuity = String(v.continuity).trim();
+    if (v.firstFrame) analysis.video.firstFrame = String(v.firstFrame).trim();
+    if (v.lastFrame) analysis.video.lastFrame = String(v.lastFrame).trim();
     if (Array.isArray(v.shots) && v.shots.length) {
       analysis.video.shots = v.shots
         .map(x => ({
           start: Number(x.start) || 0,
           end: Number(x.end) || 0,
+          scene: String(x.scene || '').trim(),
+          lighting: String(x.lighting || '').trim(),
+          sound: String(x.sound || '').trim(),
           action: String(x.action || '').trim(),
           camera: String(x.camera || '').trim(),
           transition: String(x.transition || '').trim()

@@ -11,7 +11,13 @@ const state = {
   editTplId: null,
   tplPreviewTimer: null,
   account: null,
+  space: null,
+  teams: [],
   projectId: null,
+  canvas: null,
+  canvasList: [],
+  canvasListLoading: false,
+  accountTab: 'account',
   jobs: [],
   currentJob: null,
   pollTimer: null,
@@ -124,7 +130,11 @@ function wbConfirm({ title = '确认操作', subtitle = '', body = '', okText = 
     mask.onmousedown = (e) => { if (e.target === mask) done(false); };
     const onKey = (e) => {
       if (e.key === 'Escape') { window.removeEventListener('keydown', onKey, true); done(false); }
-      else if (e.key === 'Enter') { window.removeEventListener('keydown', onKey, true); done(true); }
+      else if (e.key === 'Enter') {
+        const t = e.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+        window.removeEventListener('keydown', onKey, true); done(true);
+      }
     };
     window.addEventListener('keydown', onKey, true);
   });
@@ -133,11 +143,12 @@ function wbConfirm({ title = '确认操作', subtitle = '', body = '', okText = 
 async function init() {
   initAppearance();
   initSidebarCollapsed();
+  initAccountTab();
   bindEvents();
   await Promise.all([loadConfig(), loadModels(), loadAccount(), loadCanvas(), loadTemplate(), loadJobs()]);
   if (window.initClone) window.initClone();
   const initial = (location.hash || '').replace('#', '');
-  const valid = ['clone', 'history', 'usage', 'template', 'account'];
+  const valid = ['clone', 'story', 'history', 'usage', 'template', 'account'];
   switchView(valid.includes(initial) ? initial : 'clone');
 }
 
@@ -184,16 +195,28 @@ function renderAccountDetail(r) {
   const a = (r && r.account) || state.account || {};
   const st = (r && r.status) || {};
   const logged = st.loggedIn ?? (state.account ? true : !!a.displayName);
-  const vipInfo = accountVipInfo(a);
-  const teams = Array.isArray(a.teamSpaceDiscovery?.teams) ? a.teamSpaceDiscovery.teams : [];
+  const space = (r && r.space) || state.space || null;
+  const teams = Array.isArray(r && r.teams) ? r.teams : (state.teams || []);
+  state.space = space;
+  state.teams = teams;
+  // 会员与积分按「当前空间」生效：团队空间显示团队会员与团队积分
+  const isTeam = space?.kind === 'team';
+  // 团队会员档位字段固定是 teams，不用当成普通会员等级展示
+  const vipLevel = isTeam ? '' : (space?.vipLevel || '');
+  const vipInfo = accountVipInfo(space ? { isVip: space.isVip, vipLevel, vipLevelExpiresAt: space.vipLevelExpiresAt } : a);
+  const credits = space && space.credits != null ? space.credits : a.availableCredits;
   const rows = [
+    ['当前空间', space ? (isTeam ? `团队空间 · ${space.name}` : '个人空间') : '-', false],
+    ['会员状态', vipInfo.text + (isTeam ? '（团队会员）' : ''), false],
+    ['可用积分', credits != null ? `${credits} ${isTeam ? '（团队积分）' : '（个人积分）'}` : '-', false],
     ['账号昵称', a.displayName || '-', false],
     ['账号 ID', a.userId != null ? String(a.userId) : '-', false],
-    ['会员状态', vipInfo.text + (teams.length ? `（团队空间 ${teams.length} 个）` : ''), false],
-    ['可用积分', a.availableCredits ?? '-', false],
     ['登录状态', logged ? '已授权' : '未授权', false],
     ['区域 / 版本', `${st.region || 'cn'} / ${st.version || ''}`, false]
   ];
+  if (a.personal) {
+    rows.push(['个人身份', `${a.personal.displayName || a.displayName || '-'} · ${a.personal.isVip ? '会员' : '非会员'} · ${a.personal.availableCredits ?? '-'} 积分`, false]);
+  }
   if (state.accountError) {
     rows.push(['账号同步', '同步失败：' + esc(state.accountError) + ' <button class="link-btn" id="btnRetryAccount" type="button">重试</button>', true]);
   } else {
@@ -202,6 +225,47 @@ function renderAccountDetail(r) {
   $('accountDetail').innerHTML = rows.map(([k, v, html]) => `<div class="kv-row"><span>${esc(k)}</span><span>${html ? v : esc(v)}</span></div>`).join('');
   $('btnRetryAccount')?.addEventListener('click', () => loadAccount());
   $('btnRefreshAccount')?.addEventListener('click', () => loadAccount());
+
+  // 空间切换：个人空间 / 团队空间（团队空间用团队会员与团队积分）
+  const box = $('spaceSwitch');
+  if (box) {
+    const btns = [];
+    if (isTeam) {
+      btns.push(`<button class="btn btn-soft btn-sm" data-space-kind="personal" type="button">切回个人空间</button>`);
+    }
+    for (const t of teams) {
+      if (isTeam && String(t.teamId) === String(space?.teamId)) continue;
+      const tip = t.isVip === true ? `团队会员${t.vipLevel ? ' · ' + t.vipLevel : ''}` : (t.isVip === false ? '无团队会员' : '团队空间');
+      const cr = t.credits != null ? `${t.credits} 积分` : '';
+      btns.push(`<button class="btn btn-soft btn-sm" data-space-kind="team" data-team-id="${esc(String(t.teamId))}" type="button">切换到团队空间：${esc(t.name || t.teamId)}（${esc([tip, cr].filter(Boolean).join(' · '))}）</button>`);
+    }
+    box.innerHTML = btns.length
+      ? `<div class="space-switch-tip">${isTeam ? '当前使用团队会员权益与团队积分。' : '检测到团队空间：切换后使用团队会员权益与团队积分。'}</div><div class="space-switch-btns">${btns.join('')}</div>`
+      : '';
+    box.querySelectorAll('[data-space-kind]').forEach(b => b.addEventListener('click', () => useSpace(b.dataset.spaceKind, b.dataset.teamId || '')));
+  }
+}
+
+async function useSpace(kind, teamId) {
+  const box = $('spaceSwitch');
+  if (box) box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  const label = kind === 'team' ? '正在切换到团队空间…' : '正在切回个人空间…';
+  toast(label, 'info');
+  try {
+    const r = await api('/api/space/use', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, teamId }), timeoutMs: 180000
+    });
+    if (r.canvasError) toast('空间已切换，但画布准备失败：' + r.canvasError, 'error');
+    else toast(kind === 'team' ? '已切换到团队空间，消耗团队积分' : '已切回个人空间', 'success');
+    await loadAccount();
+    await loadCanvas();
+    if (state.view === 'account' || !$('canvasPickModal')?.classList.contains('hidden')) loadCanvasList({ silent: true });
+    await loadModels(true);
+  } catch (e) {
+    toast('切换空间失败：' + e.message, 'error');
+    if (box) box.querySelectorAll('button').forEach(b => { b.disabled = false; });
+  }
 }
 
 async function loadAccount(opts = {}) {
@@ -227,7 +291,10 @@ async function loadAccount(opts = {}) {
       state.accountError = state.accountError || '账号详情暂未返回（可能刚切换账号或接口波动），请点刷新';
     }
     renderAccountDetail(r);
-    $('accountChip').title = state.accountError ? ('账号同步提示：' + state.accountError) : '即梦账号与剩余积分';
+    const sp = state.space;
+    $('accountChip').title = state.accountError
+      ? ('账号同步提示：' + state.accountError)
+      : ('即梦账号与剩余积分' + (sp ? `（当前空间：${sp.kind === 'team' ? '团队空间 · ' + sp.name : '个人空间'}）` : ''));
     updateCostUI('clone');
     if (window.refreshCloneUI) window.refreshCloneUI();
   } catch (e) {
@@ -245,18 +312,271 @@ async function loadAccount(opts = {}) {
   }
 }
 
+function refreshCloneCanvasBar() {
+  const nameEl = $('cloneCanvasName');
+  if (!nameEl) return;
+  const name = state.canvas?.name || state.canvas?.projectId || state.projectId || '';
+  nameEl.textContent = name || '未绑定';
+  nameEl.title = state.projectId ? `${name}（${state.projectId}）` : '';
+}
+
 async function loadCanvas() {
   try {
     const r = await api('/api/canvas');
     const c = r.data?.currentCanvas?.canvas || r.data?.currentCanvas || null;
     state.projectId = r.projectId || c?.projectId || null;
-    $('canvasId').textContent = state.projectId || '未绑定';
-    $('canvasDetail').innerHTML = [
-      ['当前画布 ID', state.projectId || '未绑定'],
-      ['画布名称', c?.name || '-'],
-      ['创建时间', c?.createdAt ? new Date(c.createdAt).toLocaleString('zh-CN') : '-']
-    ].map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('');
-  } catch (e) { $('canvasId').textContent = '查询失败'; }
+    state.canvas = {
+      projectId: state.projectId,
+      name: r.name || c?.name || '',
+      realName: r.realName || c?.name || '',
+      webUrl: r.webUrl || '',
+      createdAt: r.createdAt || c?.createdAt || null,
+      jobCount: r.jobCount ?? 0
+    };
+    const idEl = $('canvasId');
+    if (idEl) {
+      idEl.textContent = state.canvas.name || state.projectId || '未绑定';
+      idEl.title = state.projectId ? `${state.canvas.name || ''}${state.canvas.name ? ' · ' : ''}${state.projectId}` : '';
+    }
+    const rows = [
+      ['当前画布', state.canvas.name || '-'],
+      ['画布 ID', state.projectId || '未绑定'],
+      ['创建时间', state.canvas.createdAt ? canvasDateText(state.canvas.createdAt) : '-'],
+      ['本画布已提交', `${state.canvas.jobCount} 个任务`]
+    ];
+    $('canvasDetail').innerHTML = rows.map(([k, v]) => `<div class="kv-row"><span>${esc(k)}</span><span title="${esc(v)}">${esc(v)}</span></div>`).join('');
+    const hint = $('canvasStateHint');
+    if (hint) hint.textContent = state.canvas.jobCount >= 20 ? '节点较多，建议新建或切换画布' : '新任务写入此画布';
+    const open = $('btnOpenCanvas');
+    if (open) {
+      if (state.canvas.webUrl) { open.href = state.canvas.webUrl; open.classList.remove('disabled'); open.removeAttribute('aria-disabled'); }
+      else { open.href = '#'; open.classList.add('disabled'); open.setAttribute('aria-disabled', 'true'); }
+    }
+    refreshCloneCanvasBar();
+    renderCanvasLists();
+  } catch (e) {
+    $('canvasId').textContent = '查询失败';
+    const nameEl = $('cloneCanvasName');
+    if (nameEl) nameEl.textContent = '画布查询失败';
+    const hint = $('canvasStateHint');
+    if (hint) hint.textContent = '画布查询失败';
+  }
+}
+
+/* ---------- 画布列表 / 切换 / 重命名 ---------- */
+function canvasDateText(t) {
+  if (t == null || t === '') return '-';
+  const d = new Date(typeof t === 'number' || /^\d+$/.test(String(t)) ? Number(t) : t);
+  if (isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+function canvasShortId(id) { return String(id || '').slice(0, 8); }
+
+async function loadCanvasList(opts = {}) {
+  if (state.canvasListLoading) return state.canvasList;
+  state.canvasListLoading = true;
+  if (!opts.silent) renderCanvasLists();
+  try {
+    const r = await api('/api/canvas/list', { timeoutMs: 40000 });
+    state.canvasList = Array.isArray(r.items) ? r.items : [];
+    state.canvasListError = r.error || '';
+  } catch (e) {
+    state.canvasListError = e.message || '读取画布列表失败';
+  } finally {
+    state.canvasListLoading = false;
+    renderCanvasLists();
+  }
+  return state.canvasList;
+}
+
+function canvasRowHtml(c, mode) {
+  const id = c.projectId;
+  const cur = !!state.projectId && id === state.projectId;
+  const aliasLine = (c.alias && c.name && c.alias !== c.name) ? `原名 ${esc(c.name)} · ` : '';
+  const useText = mode === 'pick' ? '切换到此画布' : '使用此画布';
+  return `<div class="canvas-row${cur ? ' is-current' : ''}" data-cid="${esc(id)}">
+    <div class="canvas-row-main">
+      <div class="canvas-row-title">
+        <span class="canvas-row-name" title="${esc(c.displayName || c.name || id)}">${esc(c.displayName || c.name || '未命名画布')}</span>
+        ${cur ? '<span class="canvas-tag">当前执行</span>' : ''}
+      </div>
+      <div class="canvas-row-meta">${aliasLine}ID ${esc(canvasShortId(id))}… · 创建于 ${esc(canvasDateText(c.createdAt))}${c.jobCount ? ` · 本工作台 ${c.jobCount} 个任务` : ''}</div>
+    </div>
+    <div class="canvas-row-actions">
+      ${cur ? '' : `<button class="btn btn-primary btn-sm" type="button" data-cact="use">${useText}</button>`}
+      <button class="btn btn-soft btn-sm" type="button" data-cact="rename">重命名</button>
+      <a class="btn btn-soft btn-sm" href="${esc(c.webUrl || '#')}" target="_blank" rel="noopener" title="在即梦中打开此画布">打开 ↗</a>
+    </div>
+  </div>`;
+}
+
+function renderCanvasLists() {
+  const match = (q) => {
+    const s = String(q || '').trim().toLowerCase();
+    if (!s) return state.canvasList;
+    return state.canvasList.filter(c => [c.displayName, c.name, c.alias, c.projectId].filter(Boolean).join(' ').toLowerCase().includes(s));
+  };
+  const emptyHtml = state.canvasListLoading
+    ? '<div class="canvas-list-empty">正在读取画布列表…</div>'
+    : (state.canvasListError
+      ? `<div class="canvas-list-empty err">读取画布列表失败：${esc(state.canvasListError)}</div>`
+      : '<div class="canvas-list-empty">没有可显示的画布</div>');
+  const paint = (el, q, mode) => {
+    if (!el) return;
+    const list = match(q);
+    el.innerHTML = list.length ? list.map(c => canvasRowHtml(c, mode)).join('') : emptyHtml;
+  };
+  paint($('canvasList'), $('canvasSearch')?.value, 'page');
+  paint($('canvasPickList'), $('canvasPickSearch')?.value, 'pick');
+}
+
+function cloneHasWork() {
+  return typeof clone !== 'undefined' && !!((clone.images && clone.images.length) || clone.video || clone.analysis || clone.depth?.nodeId);
+}
+
+async function renameWorkbenchCanvas(projectId) {
+  const c = state.canvasList.find(x => x.projectId === projectId)
+    || (state.canvas && state.canvas.projectId === projectId ? state.canvas : null);
+  if (!c) return toast('找不到这个画布的信息，请稍后重试', 'error');
+  const curName = c.displayName || c.name || '';
+  const ok = await wbConfirm({
+    title: '重命名画布',
+    subtitle: '修改工作台里显示的画布名称，方便区分多个画布',
+    okText: '保存名称',
+    body: `<div class="canvas-confirm">
+      <label class="field canvas-name-field"><span class="field-label">画布显示名称</span><input id="renameCanvasInput" type="text" maxlength="60" value="${esc(curName)}" autocomplete="off" /></label>
+      <p class="canvas-confirm-note">只修改工作台内显示的名称；即梦网页里该画布的原始名称不会改变。</p>
+    </div>`
+  });
+  if (!ok) return;
+  const name = String($('renameCanvasInput')?.value || '').replace(/\s+/g, ' ').trim();
+  if (!name) return toast('画布名称不能为空', 'error');
+  if (name === curName) return;
+  try {
+    const r = await post('/api/canvas/rename', { projectId, name });
+    toast(`已重命名为「${r.displayName}」`, 'success');
+    await loadCanvas();
+    await loadCanvasList({ silent: true });
+  } catch (e) {
+    toast('重命名失败：' + e.message, 'error');
+  }
+}
+
+async function useCanvasById(projectId) {
+  if (!projectId) return;
+  if (state.projectId === projectId) { toast('当前已经在用这个画布了', 'info'); return; }
+  if (typeof clone !== 'undefined' && (clone.busy || state.pollTimer)) {
+    return toast('有任务正在生成中，请等待完成后再切换画布', 'error');
+  }
+  const hasWork = cloneHasWork();
+  const target = state.canvasList.find(x => x.projectId === projectId);
+  const targetName = target?.displayName || target?.name || projectId;
+  if (hasWork) {
+    const ok = await wbConfirm({
+      title: '切换执行画布？',
+      subtitle: `后续任务将提交到画布「${targetName}」`,
+      okText: '切换并清空表单',
+      body: `<div class="canvas-confirm"><ul class="canvas-confirm-list">
+        <li>当前表单里已上传的素材属于旧画布，切换后会被清空，需要重新上传。</li>
+        <li>旧画布上的作品和历史任务都会保留，随时可以切回旧画布继续用。</li>
+        <li>切换后上传素材、提取深度视频、生成视频都会写入新画布。</li>
+      </ul></div>`
+    });
+    if (!ok) return;
+  }
+  try {
+    const r = await post('/api/canvas/use', { projectId, name: targetName }, { timeoutMs: 60000 });
+    toast(`已切换执行画布为「${r.displayName || targetName}」`, 'success');
+    closeCanvasPicker();
+    await loadCanvas();
+    if (hasWork && window.newCloneTask) window.newCloneTask({ silent: true });
+    else if (window.scheduleCloneQuote) window.scheduleCloneQuote(200);
+    loadJobs();
+    loadCanvasList({ silent: true });
+  } catch (e) {
+    toast('切换画布失败：' + e.message, 'error');
+  }
+}
+
+function openCanvasPicker() {
+  const mask = $('canvasPickModal');
+  if (!mask) return;
+  mask.classList.remove('hidden');
+  const s = $('canvasPickSearch');
+  if (s) s.value = '';
+  renderCanvasLists();
+  loadCanvasList({ silent: true });
+}
+function closeCanvasPicker() {
+  $('canvasPickModal')?.classList.add('hidden');
+}
+
+/* ---------- 账号设置页签（账号 / 画布 / 豆包视觉 / AI 写提示词） ---------- */
+const ACCOUNT_TAB_LIST = ['account', 'canvas', 'vision', 'ai'];
+function applyAccountTabUI(tab) {
+  const t = ACCOUNT_TAB_LIST.includes(tab) ? tab : 'account';
+  state.accountTab = t;
+  document.querySelectorAll('#accountTabs .account-tab').forEach(b => {
+    const on = b.dataset.atab === t;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('#view-account .account-pane').forEach(p => p.classList.toggle('hidden', p.dataset.apane !== t));
+  try { localStorage.setItem('zxwb_account_tab', t); } catch {}
+}
+function switchAccountTab(tab) {
+  applyAccountTabUI(tab);
+  if (state.accountTab === 'canvas') loadCanvasList({ silent: true });
+}
+function initAccountTab() {
+  let tab = 'account';
+  try { tab = localStorage.getItem('zxwb_account_tab') || 'account'; } catch {}
+  if (!ACCOUNT_TAB_LIST.includes(tab)) tab = 'account';
+  state.accountTab = tab;
+}
+
+async function newWorkbenchCanvas() {
+  if (typeof clone !== 'undefined' && (clone.busy || state.pollTimer)) {
+    return toast('有任务正在生成中，请等待完成后再新建画布', 'error');
+  }
+  if (state.pollTimer) return toast('有任务正在生成中，请等待完成后再新建画布', 'error');
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const defaultName = `即梦视频工作台 ${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const hasWork = cloneHasWork();
+  const ok = await wbConfirm({
+    title: '新建工作台画布？',
+    subtitle: '后续任务将提交到新的即梦画布',
+    okText: '新建并切换',
+    body: `<div class="canvas-confirm">
+      <ul class="canvas-confirm-list">
+        <li>会在即梦里创建一个全新的画布，并设为工作台当前执行画布。</li>
+        <li>之后上传素材、提取深度视频、生成视频都会写入新画布。</li>
+        <li>旧画布和以前生成的作品、历史任务都会保留，不会删除。</li>
+        <li>适合画布节点太多、生成变慢时新建；无需在即梦网页里手动建。</li>
+      </ul>
+      <label class="field canvas-name-field"><span class="field-label">新画布名称</span><input id="newCanvasName" type="text" maxlength="60" value="${esc(defaultName)}" /></label>
+      ${hasWork ? '<p class="canvas-confirm-warn">当前表单里已上传的素材属于旧画布，新建后会清空当前表单，需要重新上传素材才能生成。</p>' : ''}
+    </div>`
+  });
+  if (!ok) return;
+  const name = ($('newCanvasName')?.value || defaultName).trim() || defaultName;
+  const btn = $('btnNewCanvas');
+  if (btn) { btn.disabled = true; btn.textContent = '正在新建画布…'; }
+  try {
+    const r = await post('/api/canvas', { name }, { timeoutMs: 90000 });
+    if (!r.projectId) throw new Error(r.error || '创建画布失败');
+    toast(`已新建画布「${r.name || name}」，后续任务会提交到新画布`, 'success');
+    await loadCanvas();
+    if (hasWork && window.newCloneTask) window.newCloneTask({ silent: true });
+    else if (window.scheduleCloneQuote) window.scheduleCloneQuote(200);
+    loadJobs();
+    loadCanvasList({ silent: true });
+  } catch (e) {
+    toast('新建画布失败：' + e.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '＋ 新建画布'; }
+  }
 }
 
 /* ---------- 动态积分报价（即梦 node quote 实时预估） ---------- */
@@ -425,6 +745,7 @@ async function pollJob(submitId) {
     }
     if (r.done || r.failed) {
       stopPolling();
+      if (window.clearCloneActiveSubmit) window.clearCloneActiveSubmit();
       toast(r.done ? '视频已生成，可预览下载' : '生成失败：' + (r.job?.error || '请查看任务详情'), r.done ? 'success' : 'error');
       loadJobs();
       loadAccount();
@@ -839,8 +1160,14 @@ function switchView(view) {
   if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   if (view === 'history') loadJobs();
   if (view === 'usage') loadJobs();
-  if (view === 'account') { loadAccount(); loadCanvas(); }
+  if (view === 'account') {
+    loadAccount();
+    loadCanvas();
+    applyAccountTabUI(state.accountTab);
+    if (state.accountTab === 'canvas') loadCanvasList({ silent: true });
+  }
   if (view === 'template') loadTemplate();
+  if (view === 'story' && window.storyInitView) window.storyInitView();
 }
 
 function bindEvents() {
@@ -857,6 +1184,41 @@ function bindEvents() {
     try { localStorage.setItem('zxwb_appearance', dark ? 'dark' : 'light'); } catch {}
   });
   bindTemplateEvents();
+  // 账号设置页签
+  document.querySelectorAll('#accountTabs .account-tab').forEach(b => b.addEventListener('click', () => switchAccountTab(b.dataset.atab)));
+  // 画布：重命名 / 切换 / 新建 / 列表交互
+  $('btnRenameCanvas')?.addEventListener('click', () => {
+    const id = state.projectId || state.canvas?.projectId;
+    if (!id) return toast('当前还没有绑定画布', 'error');
+    if (!state.canvasList.length) loadCanvasList({ silent: true }).then(() => renameWorkbenchCanvas(id));
+    else renameWorkbenchCanvas(id);
+  });
+  const onCanvasRowClick = (e) => {
+    const btn = e.target.closest('[data-cact]');
+    if (!btn) return;
+    const row = btn.closest('[data-cid]');
+    const id = row?.dataset.cid;
+    if (!id) return;
+    if (btn.dataset.cact === 'use') useCanvasById(id);
+    else if (btn.dataset.cact === 'rename') {
+      if (!state.canvasList.length) loadCanvasList({ silent: true }).then(() => renameWorkbenchCanvas(id));
+      else renameWorkbenchCanvas(id);
+    }
+  };
+  $('canvasList')?.addEventListener('click', onCanvasRowClick);
+  $('canvasPickList')?.addEventListener('click', onCanvasRowClick);
+  $('canvasSearch')?.addEventListener('input', renderCanvasLists);
+  $('canvasPickSearch')?.addEventListener('input', renderCanvasLists);
+  $('btnCloneCanvasPick')?.addEventListener('click', openCanvasPicker);
+  $('btnCanvasPickClose')?.addEventListener('click', closeCanvasPicker);
+  $('btnCanvasPickDone')?.addEventListener('click', closeCanvasPicker);
+  $('canvasPickModal')?.addEventListener('mousedown', (e) => { if (e.target === $('canvasPickModal')) closeCanvasPicker(); });
+  $('btnCanvasPickNew')?.addEventListener('click', () => { closeCanvasPicker(); newWorkbenchCanvas(); });
+  $('sidebar')?.addEventListener('click', (e) => { if (e.target.closest('.canvas-info')) openCanvasPicker(); });
+  $('btnNewCanvas')?.addEventListener('click', newWorkbenchCanvas);
+  $('btnOpenCanvas')?.addEventListener('click', (e) => {
+    if (!state.canvas?.webUrl) { e.preventDefault(); toast('当前画布还没有可打开的链接', 'error'); }
+  });
 
   $('btnRefreshJobs').addEventListener('click', loadJobs);
   // 历史记录：视图筛选 / 搜索 / 时间范围 / 批量操作
@@ -1045,6 +1407,7 @@ function bindEvents() {
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('approvalModal').classList.contains('hidden')) cancelApproval();
+    else if (!$('canvasPickModal')?.classList.contains('hidden')) closeCanvasPicker();
   });
   $('btnApprove').addEventListener('click', () => {
     const ceiling = $('approvalCeiling')?.value;
@@ -1059,6 +1422,9 @@ window.wbConfirm = wbConfirm;
 window.jobStatusText = jobStatusText;
 window.fmtTime = fmtTime;
 window.loadModels = loadModels;
+window.switchAccountTab = switchAccountTab;
+window.refreshCloneCanvasBar = refreshCloneCanvasBar;
+window.openCanvasPicker = openCanvasPicker;
 
 if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init);
 else init();

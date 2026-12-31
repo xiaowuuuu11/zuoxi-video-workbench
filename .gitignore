@@ -20,3 +20,6 @@ __pycache__/
 dist/
 release-assets/
 runtime/
+
+# 工作台项目数据（不入库）
+.workbuddy/

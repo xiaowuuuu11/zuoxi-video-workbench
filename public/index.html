@@ -74,6 +74,10 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3m13-5v3a2 2 0 01-2 2h-3"/><path d="M9 9h6v6H9z"/></svg>
             <span class="nav-label">爆款视频复刻</span>
           </button>
+          <button class="nav-item" data-view="story" title="剧情短视频">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/><path d="M10 10.5l4 1.5-4 1.5z"/></svg>
+            <span class="nav-label">剧情短视频</span>
+          </button>
         </div>
         <div class="nav-group">
           <div class="nav-group-label">我的资源</div>
@@ -92,9 +96,9 @@
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg>
             <span class="nav-label">提示词模板</span>
           </button>
-          <button class="nav-item" data-view="account" title="账号与画布">
+          <button class="nav-item" data-view="account" title="账号设置">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0116 0"/></svg>
-            <span class="nav-label">账号与画布</span>
+            <span class="nav-label">账号设置</span>
           </button>
         </div>
       </nav>
@@ -115,16 +119,23 @@
               <div class="param-head-title">爆款视频复刻</div>
             </div>
             <div class="param-scroll">
-              <div class="hint-bar" id="cloneGuideBar">上传参考视频与参考图，点「生成提示词」识别素材，再点「开始生成」</div>
+              <div class="clone-canvas-bar" id="cloneCanvasBar">
+                <span class="ccb-label">执行画布</span>
+                <button type="button" class="ccb-btn" id="btnCloneCanvasPick" title="选择当前任务写入哪个即梦画布">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg>
+                  <span class="ccb-name" id="cloneCanvasName">加载中…</span>
+                  <span class="ccb-switch">切换</span>
+                </button>
+              </div>
 
               <section class="card">
                 <div class="card-head">
-                  <h2><i class="sec-dot"></i>上传素材</h2>
+                  <h2>上传素材</h2>
                   <span class="hint">视频 ×1 · 图片多张</span>
                 </div>
 
                 <div class="asset-block asset-video">
-                  <div class="asset-label"><span class="asset-ico">▶</span><b>参考视频</b><span class="asset-count">×1</span></div>
+                  <div class="asset-label"><b>参考视频</b><span class="asset-count">×1</span></div>
                   <div class="upload-box" id="cloneBoxVideo">
                     <input type="file" id="cloneFileVideo" accept="video/*" hidden />
                     <div class="upload-placeholder">
@@ -140,7 +151,7 @@
                 </div>
 
                 <div class="asset-block asset-images">
-                  <div class="asset-label"><span class="asset-ico">▣</span><b>参考图片</b><span class="asset-count">可多选</span></div>
+                  <div class="asset-label"><b>参考图片</b><span class="asset-count">可多选</span></div>
                   <div class="upload-box clone-multi-box" id="cloneBoxImages">
                     <input type="file" id="cloneFileImages" accept="image/*" multiple hidden />
                     <div class="upload-placeholder">
@@ -166,9 +177,14 @@
                     <button class="btn btn-soft btn-sm" id="btnCloneDepth" disabled>提取深度视频</button>
                     <label class="check-inline"><input type="checkbox" id="chkCloneUseDepth" checked /> <span id="cloneDepthUseLabel">用深度参考</span></label>
                   </div>
-                  <div class="clone-depth-status" id="cloneDepthStatus">可选 · 提取动作深度参考</div>
+                  <div class="clone-depth-status" id="cloneDepthStatus">上传参考视频后会自动生成深度视频</div>
                   <div class="clone-depth-result hidden" id="cloneDepthPanel">
-                    <video id="cloneDepthVideo" muted loop playsinline controls></video>
+                    <div class="depth-video-wrap">
+                      <video id="cloneDepthVideo" muted loop playsinline controls preload="metadata"></video>
+                      <button type="button" class="depth-play-btn" id="btnCloneDepthPlay" aria-label="播放深度视频" title="播放">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
+                      </button>
+                    </div>
                     <div class="clone-depth-meta" id="cloneDepthMeta"></div>
                   </div>
                 </div>
@@ -177,7 +193,7 @@
 
               <section class="card">
                 <div class="card-head">
-                  <h2><i class="sec-dot"></i>生成参数</h2>
+                  <h2>生成参数</h2>
                 </div>
                 <div class="form-grid">
                   <div class="field full" id="cloneModelField">
@@ -210,6 +226,10 @@
                       <option value="21:9">21:9</option>
                     </select>
                   </label>
+                  <label class="field" id="cloneResolutionField">
+                    <span class="field-label"><i class="req">*</i> 分辨率</span>
+                    <select id="cloneSelResolution"></select>
+                  </label>
                   <div class="field" id="cloneDurationField">
                     <span class="field-label">时长</span>
                     <div class="duration-stepper" id="cloneDurationStepper">
@@ -230,12 +250,12 @@
 
               <section class="card">
                 <div class="card-head">
-                  <h2><i class="sec-dot"></i>复刻要求</h2>
+                  <h2>复刻要求</h2>
                   <button class="vision-state-chip" id="btnVisionJump" type="button" title="配置豆包视觉 API Key">
                     <span class="vs-dot" id="visionStateDot"></span><span id="visionState">检测中…</span>
                   </button>
                 </div>
-                <textarea id="cloneBrief" rows="2" placeholder="复刻要求（可选）：例如保留原片运镜、换成清爽暖色调"></textarea>
+                <div id="cloneBrief" class="rich-editor rich-brief" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" data-placeholder="复刻要求（可选）：例如保留原片运镜、换成清爽暖色调（输入 @ 可引用图片或视频）"></div>
                 <div class="vision-actions">
                   <button class="btn btn-primary btn-sm" id="btnCloneAnalyze">生成提示词</button>
                   <span class="vision-status" id="cloneCapacity"></span>
@@ -269,13 +289,19 @@
                 <div class="prompt-head-left">
                   <h2>提示词</h2>
                   <span class="char-count" id="cloneCharCount">0 字</span>
+                  <span class="prompt-state hidden" id="clonePromptState"></span>
                 </div>
                 <div class="head-actions">
                   <select class="tpl-select" id="cloneSelTemplate" title="选择提示词模板"></select>
-                  <button class="btn btn-soft btn-sm" id="btnCloneRegen">按要求重写</button>
+                  <button class="btn btn-soft btn-sm" id="btnCloneEditPrompt" type="button" title="手动编辑提示词">编辑</button>
+                  <button class="btn btn-primary btn-sm hidden" id="btnCloneSavePrompt" type="button" title="保存手动编辑">保存</button>
+                  <button class="btn btn-soft btn-sm hidden" id="btnCloneCancelPrompt" type="button" title="放弃本次编辑">取消</button>
+                  <button class="btn btn-soft btn-sm" id="btnCloneRegen" type="button" title="按当前模板、参数与素材重新生成提示词">重写提示词</button>
                 </div>
               </div>
-              <textarea id="clonePrompt" rows="6" placeholder="上传素材并点击「生成提示词」后，这里会展示可编辑的分镜提示词"></textarea>
+              <div class="prompt-editor">
+                <div id="clonePrompt" class="rich-editor rich-prompt" contenteditable="false" role="textbox" aria-multiline="true" spellcheck="false" data-placeholder="上传素材并点击「生成提示词」后，这里会展示可编辑的分镜提示词（输入 @ 可引用图片或视频）"></div>
+              </div>
               <div class="hint prompt-hint" id="clonePromptTemplate"></div>
               <div class="prompt-warn hidden" id="clonePromptWarn"></div>
             </div>
@@ -312,6 +338,218 @@
             <button class="rail-new" id="btnRailNew" type="button" title="清空当前表单，开始新任务">＋ 新建任务</button>
             <button class="rail-all" id="btnRailAll" type="button">全部任务</button>
           </aside>
+        </div>
+      </section>
+
+      <!-- 剧情短视频：上传商品图 → 生成剧情分镜 → 四步制作（即梦短剧 CLI） -->
+      <section class="view hidden" id="view-story">
+        <div class="tool-layout story-layout">
+          <div class="param-col">
+            <div class="param-head">
+              <div class="param-head-title">剧情短视频</div>
+            </div>
+            <div class="param-scroll">
+              <div class="story-cli-state" id="storyCliState">检测即梦短剧环境中…</div>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>商品图</h2>
+                  <span class="hint">原图直绑，不重画</span>
+                </div>
+                <div class="story-upload" id="storyUploadBox">
+                  <input type="file" id="storyFileImages" accept="image/*" multiple hidden />
+                  <div class="story-upload-empty" id="storyUploadEmpty">
+                    <span class="up-plus">+</span>
+                    <span>点击或拖拽上传商品图（推荐清晰无字正面图）</span>
+                  </div>
+                  <div class="story-thumbs hidden" id="storyThumbs"></div>
+                </div>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>主角形象（可选，二选一）</h2>
+                  <span class="hint">传图直绑不重画；不传则按描述用 AI 生成</span>
+                </div>
+                <div class="story-upload" id="storyRoleBox">
+                  <input type="file" id="storyFileRole" accept="image/*" hidden />
+                  <div class="story-upload-empty" id="storyRoleEmpty">
+                    <span class="up-plus">+</span>
+                    <span>点击或拖拽上传主角参考图（正面清晰照）</span>
+                  </div>
+                  <div class="story-thumbs hidden" id="storyRoleThumbs"></div>
+                </div>
+                <div class="story-or">或填写文字描述</div>
+                <label class="field full">
+                  <span class="field-label">主角描述（上传了主角图可留空）</span>
+                  <input id="storyProtagonist" type="text" maxlength="120" placeholder="如：8-10岁男孩，黑色短发，笑容阳光，白色运动鞋；不填默认小男孩" autocomplete="off" />
+                </label>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>场景（可选，二选一）</h2>
+                  <span class="hint">传图直绑不重画；不传则按描述用 AI 生成</span>
+                </div>
+                <div class="story-upload" id="storySceneBox">
+                  <input type="file" id="storyFileScene" accept="image/*" hidden />
+                  <div class="story-upload-empty" id="storySceneEmpty">
+                    <span class="up-plus">+</span>
+                    <span>点击或拖拽上传场景参考图（纯空镜最佳）</span>
+                  </div>
+                  <div class="story-thumbs hidden" id="storySceneThumbs"></div>
+                </div>
+                <div class="story-or">或填写文字描述</div>
+                <label class="field full">
+                  <span class="field-label">场景描述（上传了场景图可留空）</span>
+                  <input id="storySceneDesc" type="text" maxlength="120" placeholder="如：幼儿园教室 / 商场电梯口 / 小区楼下花园；不填按主题生成客厅" autocomplete="off" />
+                </label>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>剧情设定</h2>
+                </div>
+                <div class="form-grid">
+                  <label class="field">
+                    <span class="field-label">主题</span>
+                    <input id="storyTheme" type="text" maxlength="12" placeholder="如：新年 / 春季新款 / 开学" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">时长</span>
+                    <select id="storyDuration">
+                      <option value="8">8 秒（超短钩子）</option>
+                      <option value="10">10 秒（短版）</option>
+                      <option value="12">12 秒</option>
+                      <option value="15" selected>15 秒</option>
+                      <option value="30">30 秒</option>
+                      <option value="45">45 秒</option>
+                      <option value="60">60 秒</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">画面比例</span>
+                    <select id="storyRatio">
+                      <option value="9:16" selected>9:16 竖屏</option>
+                      <option value="16:9">16:9 横屏</option>
+                      <option value="1:1">1:1 方形</option>
+                    </select>
+                  </label>
+                  <label class="field full">
+                    <span class="field-label">商品名</span>
+                    <input id="storyProductName" type="text" maxlength="24" placeholder="如：红色小羊毛衣 / 牛仔外套" autocomplete="off" />
+                  </label>
+                  <label class="field">
+                    <span class="field-label">视频模型</span>
+                    <select id="storyModel"></select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">分辨率</span>
+                    <select id="storyResolution"></select>
+                  </label>
+                </div>
+                <div class="hint" id="storyModelHint" style="margin-top:6px"></div>
+              </section>
+            </div>
+            <div class="param-foot">
+              <button class="gen-btn" id="btnStoryPlan" type="button">
+                <span class="gen-ico">✦</span><span id="storyPlanLabel">生成剧情分镜</span>
+              </button>
+              <div class="submit-desc" id="storyBalanceHint">即梦积分余额：—</div>
+            </div>
+          </div>
+
+          <div class="result-col">
+            <div class="card story-plan-card" id="storyPlanCard">
+              <div class="card-head">
+                <div class="prompt-head-left">
+                  <h2>剧情分镜</h2>
+                  <span class="prompt-state hidden" id="storyPlanStatus"></span>
+                </div>
+                <div class="head-actions">
+                  <span class="hint" id="storyPlanMeta"></span>
+                </div>
+              </div>
+              <div class="story-plan-empty" id="storyPlanEmpty">
+                <div class="empty-title">还没有剧情分镜</div>
+                <div class="empty-desc">上传商品图、填写主题与时长后，点左侧「生成剧情分镜」，这里会出现按所选时长编排的剧情与镜头台词。</div>
+              </div>
+              <div class="story-beats hidden" id="storyBeats"></div>
+            </div>
+
+            <div class="card story-steps-card" id="storyStepsCard">
+              <div class="card-head">
+                <h2>制作步骤</h2>
+                <span class="hint">付费步骤都先「报价」，你确认后再「生成」</span>
+              </div>
+
+              <div class="story-step" id="storyStepInit">
+                <div class="story-step-head">
+                  <span class="story-step-no">1</span>
+                  <div class="story-step-title">
+                    <b>创建短剧项目并绑定商品图</b>
+                    <span class="hint">新建短剧画布；商品原图直接绑定，不重画、不扣积分</span>
+                  </div>
+                  <span class="story-step-state" id="storyInitState">待执行</span>
+                </div>
+                <div class="story-step-body">
+                  <button class="btn btn-primary btn-sm" id="btnStoryInit" type="button">创建项目并绑定素材</button>
+                  <a class="btn btn-soft btn-sm hidden" id="storyCanvasLink" href="#" target="_blank" rel="noopener">在即梦打开短剧画布 ↗</a>
+                  <span class="hint" id="storyInitHint"></span>
+                </div>
+              </div>
+
+              <div class="story-step" id="storyStepAssets">
+                <div class="story-step-head">
+                  <span class="story-step-no">2</span>
+                  <div class="story-step-title">
+                    <b>生成主角卡与场景卡（已传对应参考图则跳过不生成）</b>
+                    <span class="hint">主角与场景各 1 张（Seedream 5.5），供后续视频统一人物与空间；上传的主角图/场景图会直绑为图像节点、不重画。两张都上传时本步自动完成、不扣积分</span>
+                  </div>
+                  <span class="story-step-state" id="storyAssetsState">待执行</span>
+                </div>
+                <div class="story-step-body">
+                  <button class="btn btn-soft btn-sm" id="btnStoryAssetsQuote" type="button">报价</button>
+                  <button class="btn btn-primary btn-sm hidden" id="btnStoryAssetsRun" type="button">确认生成</button>
+                  <span class="story-quote" id="storyAssetsQuote"></span>
+                </div>
+                <div class="story-media" id="storyAssetsMedia"></div>
+              </div>
+
+              <div class="story-step" id="storyStepVideo">
+                <div class="story-step-head">
+                  <span class="story-step-no">3</span>
+                  <div class="story-step-title">
+                    <b>生成视频分段</b>
+                    <span class="hint" id="storyVideoModelHint">按所选模型时长自动切段并引用商品原图 / 角色卡 / 场景卡</span>
+                  </div>
+                  <span class="story-step-state" id="storyVideoState">待执行</span>
+                </div>
+                <div class="story-step-body">
+                  <button class="btn btn-soft btn-sm" id="btnStoryVideoQuote" type="button">报价</button>
+                  <button class="btn btn-primary btn-sm hidden" id="btnStoryVideoRun" type="button">确认生成</button>
+                  <span class="story-quote" id="storyVideoQuote"></span>
+                </div>
+                <div class="story-media" id="storyVideoMedia"></div>
+              </div>
+
+              <div class="story-step" id="storyStepCompose">
+                <div class="story-step-head">
+                  <span class="story-step-no">4</span>
+                  <div class="story-step-title">
+                    <b>合成成片（含台词字幕）</b>
+                    <span class="hint">本地 FFmpeg 合成，不花积分；成片自动回挂到短剧画布</span>
+                  </div>
+                  <span class="story-step-state" id="storyComposeState">待执行</span>
+                </div>
+                <div class="story-step-body">
+                  <button class="btn btn-soft btn-sm" id="btnStoryCompose" type="button">合成成片</button>
+                  <span class="hint" id="storyComposeHint"></span>
+                </div>
+                <div class="story-media" id="storyFinalMedia"></div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -417,28 +655,58 @@
         </div>
       </section>
 
-      <!-- 账号与画布（含豆包视觉设置，与创作流程分离） -->
+      <!-- 账号设置：账号 / 画布 / 豆包视觉 / AI 写提示词，分页签展示 -->
       <section class="view hidden" id="view-account">
         <div class="page-head">
-          <h1>账号与画布</h1>
+          <div>
+            <h1>账号设置</h1>
+            <p>按类型分页管理：即梦账号、画布、豆包视觉、AI 写提示词，点上方页签切换</p>
+          </div>
         </div>
-        <div class="grid-2">
+        <div class="account-tabs" id="accountTabs" role="tablist" aria-label="账号设置分类">
+          <button class="account-tab active" type="button" role="tab" data-atab="account" id="atabAccount">即梦账号</button>
+          <button class="account-tab" type="button" role="tab" data-atab="canvas" id="atabCanvas">画布管理</button>
+          <button class="account-tab" type="button" role="tab" data-atab="vision" id="atabVision">豆包视觉</button>
+          <button class="account-tab" type="button" role="tab" data-atab="ai" id="atabAi">AI 写提示词</button>
+        </div>
+        <div class="account-pane" data-apane="account">
           <div class="card">
             <div class="card-head"><h2>即梦账号</h2></div>
             <div id="accountDetail" class="kv-list"></div>
+            <div id="spaceSwitch" class="space-switch"></div>
             <div class="card-actions">
               <button class="btn btn-primary btn-sm" id="btnAuthSwitch">切换账号</button>
               <button class="btn btn-soft btn-sm" id="btnAuthLogin">重新授权当前账号</button>
             </div>
           </div>
-          <div class="card">
-            <div class="card-head"><h2>画布</h2></div>
+        </div>
+        <div class="account-pane hidden" data-apane="canvas">
+          <div class="card canvas-card">
+            <div class="card-head"><h2>当前执行画布</h2><span class="hint" id="canvasStateHint">新任务写入此画布</span></div>
             <div id="canvasDetail" class="kv-list"></div>
+            <div class="canvas-guide">
+              <b>画布是什么？</b>
+              <p>上传素材、提取深度视频、生成视频，都会作为节点写入当前选中的即梦画布，方便你在即梦网页里继续编辑。画布节点越跑越多容易变卡，跑多了可以新建一个画布，后续任务会写到新画布；旧画布和历史任务都会保留，不会被删除。</p>
+            </div>
+            <div class="card-actions canvas-actions">
+              <button class="btn btn-primary btn-sm" id="btnNewCanvas" type="button">＋ 新建画布</button>
+              <button class="btn btn-soft btn-sm" id="btnRenameCanvas" type="button" title="修改工作台里显示的画布名称（即梦原名不变）">✎ 重命名</button>
+              <a class="btn btn-soft btn-sm" id="btnOpenCanvas" href="#" target="_blank" rel="noopener">在即梦中打开当前画布 ↗</a>
+            </div>
+            <div class="canvas-list-head">
+              <div>
+                <h3>切换执行画布</h3>
+                <p>这里只列出本工作台新建的画布，即梦里的其他画布不会混进来。选一个设为当前执行画布，后续任务都写入它；素材与任务按画布隔离，切换后当前表单已上传的素材会清空并需要重新上传。</p>
+              </div>
+              <input id="canvasSearch" class="canvas-search" type="search" placeholder="搜索画布名称 / ID" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="canvas-list" id="canvasList"></div>
           </div>
         </div>
-        <div class="card vision-card" id="visionCard" style="margin-top:14px">
+        <div class="account-pane hidden" data-apane="vision">
+        <div class="card vision-card" id="visionCard">
           <div class="card-head">
-            <h2><i class="sec-dot"></i>豆包视觉（素材识别）</h2>
+            <h2>豆包视觉（素材识别）</h2>
             <span class="hint" id="visionStateMirror"></span>
           </div>
           <div class="vision-guide collapsed" id="visionGuide">
@@ -461,13 +729,11 @@
             </label>
             <label class="field">
               <span class="field-label">模型名 / 接入点 ID</span>
-              <input id="visionModel" list="visionModelList" placeholder="doubao-seed-2-1-turbo-260628" autocomplete="off" />
-              <datalist id="visionModelList">
-                <option value="doubao-seed-2-1-turbo-260628"></option>
-                <option value="doubao-1-5-vision-pro-32k-250115"></option>
-                <option value="doubao-1-5-thinking-vision-pro-250428"></option>
-                <option value="doubao-seed-1-6-250615"></option>
-              </datalist>
+              <div class="model-combo" id="visionModelCombo">
+                <input id="visionModel" placeholder="doubao-seed-2-1-turbo-260628" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="visionModelMenu" />
+                <button class="model-combo-btn" id="btnVisionModelDrop" type="button" aria-label="展开模型列表" tabindex="-1">▾</button>
+                <div class="model-combo-menu hidden" id="visionModelMenu" role="listbox"></div>
+              </div>
             </label>
             <label class="field">
               <span class="field-label">API Key</span>
@@ -480,6 +746,42 @@
             <button class="link-btn" id="btnGetApiKey" type="button">不知道去哪拿？点我指引</button>
             <span class="vision-status" id="visionStatus"></span>
           </div>
+        </div>
+        </div>
+        <div class="account-pane hidden" data-apane="ai">
+        <div class="card vision-card" id="aiCard">
+          <div class="card-head">
+            <h2>AI 写提示词（RunningHub LLM）</h2>
+            <span class="hint" id="promptAiStateMirror"></span>
+          </div>
+          <p class="hint" style="margin:4px 0 2px">系统先做完素材识别与结构化分镜，再交给 RunningHub LLM 按模板「思考」改写成最终提示词，逐镜补全场景、光影与声音细节。未配置或调用失败时会自动回退到本地模板生成，不影响使用。</p>
+          <p class="hint" style="margin:2px 0 2px">注意：LLM 接口只接受 RunningHub「企业级-共享」API Key（消费级-会员、企业级-独占 Key 会报 APIKEY_USER_NOT_FOUND）；模型名必须是该网关实际提供的模型，可点「拉取可用模型」查看。</p>
+          <div class="form-grid" style="margin-top:8px">
+            <label class="field full">
+              <span class="field-label">Base URL（RunningHub LLM 网关）</span>
+              <input id="promptAiBaseUrl" placeholder="https://llm.runninghub.cn/v1" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field-label">模型名</span>
+              <div class="model-combo" id="promptAiModelCombo">
+                <input id="promptAiModel" placeholder="deepseek/deepseek-v4-pro" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="promptAiModelMenu" />
+                <button class="model-combo-btn" id="btnPromptAiModelDrop" type="button" aria-label="展开模型列表" tabindex="-1">▾</button>
+                <div class="model-combo-menu hidden" id="promptAiModelMenu" role="listbox"></div>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">API Key（需 RunningHub 企业级-共享 Key）</span>
+              <input id="promptAiKey" type="password" placeholder="API Key" autocomplete="new-password" />
+            </label>
+          </div>
+          <div class="vision-actions">
+            <label class="inline-check" style="display:inline-flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="promptAiEnabled" checked /> 启用 AI 思考改写</label>
+            <button class="btn btn-soft btn-sm" id="btnPromptAiSave">保存并使用</button>
+            <button class="btn btn-soft btn-sm" id="btnPromptAiTest">测试连接</button>
+            <button class="link-btn" id="btnPromptAiModels" type="button">拉取可用模型</button>
+            <span class="vision-status" id="promptAiStatus"></span>
+          </div>
+        </div>
         </div>
       </section>
     </main>
@@ -536,6 +838,33 @@
     </div>
     <div class="modal-foot">
       <button class="btn btn-soft" id="btnAuthSwitchCancel">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 选择执行画布弹窗（创作页点「执行画布」打开） -->
+<div class="modal-mask hidden" id="canvasPickModal">
+  <div class="modal modal-canvas-pick" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-icon">▣</span>
+        <div>
+          <h3>选择执行画布</h3>
+          <p class="modal-sub">当前任务上传素材、提取深度视频、生成视频都会写入所选画布</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="btnCanvasPickClose" type="button" title="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="canvas-pick-tools">
+        <input id="canvasPickSearch" type="search" placeholder="搜索画布名称 / ID" autocomplete="off" spellcheck="false" />
+        <button class="btn btn-primary btn-sm" id="btnCanvasPickNew" type="button">＋ 新建画布</button>
+      </div>
+      <div class="canvas-list" id="canvasPickList"></div>
+      <p class="canvas-pick-note">只显示本工作台新建的画布。素材和任务是按画布隔离的：切换画布后，当前表单里已上传的素材会被清空、需要重新上传；旧画布上的素材和历史作品都保留在即梦原画布里，随时可以切回去继续用。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-soft" id="btnCanvasPickDone" type="button">关闭</button>
     </div>
   </div>
 </div>
@@ -629,7 +958,9 @@
 
 <div class="toast-wrap" id="toastWrap"></div>
 <script src="/static/app.js"></script>
+<script src="/static/drawcanvas.js"></script>
 <script src="/static/clone.js"></script>
+<script src="/static/story.js"></script>
 <script src="/static/usage.js"></script>
 <script src="/static/update.js"></script>
 </body>

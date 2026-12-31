@@ -17,6 +17,10 @@ const SAMPLE_FILE = path.join(AUTO_DIR, 'prompt-reference-sample.txt');
 const cloneEngine = require('./clone-engine');
 const vision = require('./vision');
 const templates = require('./templates');
+const promptAi = require('./prompt-ai');
+const storyService = require('./story-service');
+// 模型列表缓存（按 baseUrl）：RunningHub 偶发网络失败时仍能给出上次成功拉到的完整列表
+const promptAiModelsCache = { baseUrl: '', models: [], at: 0 };
 const updater = require('./scripts/update-core');
 const runtime = require('./scripts/runtime');
 const FRAMES_DIR = path.join(DATA, 'tmp_frames');
@@ -74,8 +78,17 @@ function parseJsonLines(text) {
   return null;
 }
 
+// CLI 内部会在需要时刷新 OAuth 凭据；多个 CLI 进程并发刷新可能互相把登录态刷失效，
+// 因此所有 CLI 调用统一排队串行执行（单次调用很快，排队代价可以接受）。
+let cliChain = Promise.resolve();
+function enqueueCli(fn) {
+  const next = cliChain.then(fn, fn);
+  cliChain = next.catch(() => {});
+  return next;
+}
+
 function runCli(args, timeoutMs = 0) {
-  return new Promise((resolve) => {
+  return enqueueCli(() => new Promise((resolve) => {
     const child = spawn(CLI, args, { windowsHide: true, cwd: ROOT });
     let stdout = '', stderr = '';
     let settled = false;
@@ -96,7 +109,7 @@ function runCli(args, timeoutMs = 0) {
         resolve({ code: code ?? 1, stdout, stderr, json: parsed, error: null });
       }
     });
-  });
+  }));
 }
 
 // 在本机实测：即梦 CLI 由 Node 服务进程直接 spawn 时，首次调用成功、随后连续返回
@@ -108,7 +121,7 @@ const CLI_BRIDGE = path.join(ROOT, 'scripts', 'cli-bridge.js');
 let cliBridgeOk = null;
 
 function runCliIsolated(args, timeoutMs = 120000) {
-  return new Promise((resolve) => {
+  return enqueueCli(() => new Promise((resolve) => {
     if (!fs.existsSync(CLI_BRIDGE)) return resolve({ code: 127, stdout: '', stderr: 'cli-bridge missing', json: null, error: 'cli-bridge missing' });
     let child;
     try {
@@ -136,7 +149,7 @@ function runCliIsolated(args, timeoutMs = 120000) {
         resolve({ code: code ?? 1, stdout, stderr, json: parsed, error: null });
       }
     });
-  });
+  }));
 }
 
 // 报价/提交这类需要连续多次 CLI 往返的场景走隔离进程；只读单次调用留在本进程（更快）
@@ -242,13 +255,51 @@ function canvasIdOf(data) {
     || null;
 }
 
+// 把 CLI `space current` / `space use` 的返回整理成前端好用的结构
+function normSpace(sd) {
+  if (!sd || typeof sd !== 'object') return null;
+  const kind = sd.kind === 'team' ? 'team' : 'personal';
+  const team = sd.team || null;
+  const sub = team?.subscription || null;
+  const isVip = typeof sd.isVip === 'boolean' ? sd.isVip : (typeof sub?.isVip === 'boolean' ? sub.isVip : null);
+  return {
+    kind,
+    name: kind === 'team' ? (team?.name || '团队空间') : '个人空间',
+    teamId: team?.teamId ? String(team.teamId) : null,
+    teamName: team?.name || null,
+    role: team?.role || null,
+    isVip,
+    vipLevel: sd.vipLevel || sub?.level || '',
+    vipLevelExpiresAt: sd.vipLevelExpiresAt || sub?.levelExpiresAt || '',
+    credits: sd.credits?.available ?? team?.credits?.available ?? sd.availableCredits ?? null,
+    projectId: canvasIdOf(sd)
+  };
+}
+
 let canvasCache = null; // { id, ts }
 let canvasInflight = null;
+const WORKBENCH_CANVAS_PREFIX = '即梦视频工作台';
 function rememberCanvasId(id) {
+  if (!id) return;
   try {
     const cfg = loadJson(CONFIG_FILE, {});
-    if (cfg.workbenchCanvasId !== id) { cfg.workbenchCanvasId = id; saveJson(CONFIG_FILE, cfg); }
+    let changed = false;
+    if (cfg.workbenchCanvasId !== id) { cfg.workbenchCanvasId = id; changed = true; }
+    // 记录所有由本工作台创建/使用的画布，画布列表只认这些，避免把即梦里的其他画布认进来
+    const ids = Array.isArray(cfg.workbenchCanvasIds) ? cfg.workbenchCanvasIds.map(String) : [];
+    if (!ids.includes(String(id))) { ids.unshift(String(id)); cfg.workbenchCanvasIds = ids.slice(0, 200); changed = true; }
+    if (changed) saveJson(CONFIG_FILE, cfg);
   } catch {}
+}
+// 是否属于本工作台的画布（按记录 ID / 别名 / 默认命名前缀判断，不把用户即梦里的其他画布纳入）
+function isWorkbenchCanvas(item, cfg, currentId, aliases) {
+  if (!item || !item.projectId) return false;
+  const id = String(item.projectId);
+  if (id === currentId) return true;
+  if (cfg && cfg.workbenchCanvasId === id) return true;
+  if (cfg && Array.isArray(cfg.workbenchCanvasIds) && cfg.workbenchCanvasIds.map(String).includes(id)) return true;
+  if (aliases && aliases[id]) return true;
+  return String(item.name || '').startsWith(WORKBENCH_CANVAS_PREFIX);
 }
 function debugCanvas(stage, info) {
   try {
@@ -267,7 +318,7 @@ async function ensureCanvasInner(preferredId) {
   const cfg = loadJson(CONFIG_FILE, {});
   const savedId = cfg.workbenchCanvasId;
   if (savedId) {
-    const ls = await runCli(['canvas', 'ls', '--non-interactive', '--format', 'json']);
+    const ls = await runCliStable(['canvas', 'ls', '--non-interactive', '--format', 'json'], 20000);
     const items = ls.json?.data?.items || [];
     if (items.some(x => x.projectId === savedId)) {
       canvasCache = { id: savedId, ts: Date.now() };
@@ -275,9 +326,12 @@ async function ensureCanvasInner(preferredId) {
     }
   }
 
-  // 2) 查已存在的「即梦视频工作台」画布复用
-  const ls = await runCli(['canvas', 'ls', '--non-interactive', '--format', 'json']);
-  const found = (ls.json?.data?.items || []).find(x => x.name === '即梦视频工作台');
+  // 2) 查已存在的「即梦视频工作台」画布复用（同名多个时取最近创建的一个）
+  const ls = await runCliStable(['canvas', 'ls', '--non-interactive', '--format', 'json'], 20000);
+  const tsOf = (x) => { const n = Number(x?.createdAt); return Number.isFinite(n) ? n : (Date.parse(x?.createdAt || '') || 0); };
+  const found = (ls.json?.data?.items || [])
+    .filter(x => x.projectId && String(x.name || '').startsWith('即梦视频工作台'))
+    .sort((a, b) => tsOf(b) - tsOf(a))[0];
   if (found?.projectId) {
     canvasCache = { id: found.projectId, ts: Date.now() };
     rememberCanvasId(found.projectId);
@@ -285,7 +339,7 @@ async function ensureCanvasInner(preferredId) {
   }
 
   // 3) 实在没有才新建
-  const created = await runCli(['canvas', 'create', '即梦视频工作台', '--use', '--non-interactive', '--format', 'json']);
+  const created = await runCliStable(['canvas', 'create', '即梦视频工作台', '--use', '--non-interactive', '--format', 'json'], 30000);
   if (!created.json?.ok) {
     debugCanvas('create_failed', { ls, created });
     throw new Error('创建画布失败：' + (cleanErr(created) || created.error || '未知原因'));
@@ -347,6 +401,30 @@ async function handleAuthSwitchSuccess() {
       if (authSwitchTask) { authSwitchTask.state = 'error'; authSwitchTask.error = '授权结束后未检测到已登录的新账号'; }
       return;
     }
+    // 授权完成后：如果该账号属于团队空间、且用户没有明确选择过「个人空间」，
+    // 自动切到团队空间（使用团队会员权益与团队积分），避免网页端切了团队但 CLI 仍是个人空间
+    try {
+      const cfg = loadJson(CONFIG_FILE, {});
+      const acctData = acct.json?.data || {};
+      const uid = String(acctData.userId || '');
+      // 每个账号单独记住空间选择：没选过默认用团队空间（有团队时），明确选过个人空间则尊重个人空间
+      const prefs = (cfg.spacePrefs && typeof cfg.spacePrefs === 'object') ? cfg.spacePrefs : {};
+      const pref = prefs[uid] || '';
+      if (pref !== 'personal') {
+        const sp = await runCliStable(['space', 'current', '--format', 'json'], 15000);
+        const curKind = sp.json?.data?.kind;
+        const disc = acctData.teamSpaceDiscovery;
+        const firstTeam = (disc?.teams || [])[0];
+        if (curKind !== 'team' && disc?.hasTeamSpace && firstTeam?.teamId) {
+          const sw = await runCliStable(['space', 'use', 'team', String(firstTeam.teamId), '--non-interactive', '--format', 'json'], 30000);
+          if (sw.json?.ok) {
+            prefs[uid] = 'team';
+            cfg.spacePrefs = prefs;
+            try { delete cfg.spacePreference; saveJson(CONFIG_FILE, cfg); } catch {}
+          }
+        }
+      }
+    } catch {}
     // 清除旧账号的画布绑定缓存，为新账号准备并绑定工作台画布
     canvasCache = null;
     try {
@@ -357,7 +435,7 @@ async function handleAuthSwitchSuccess() {
     try {
       const cv = await ensureCanvasInner(null);
       pid = cv.projectId;
-      await runCli(['canvas', 'use', pid, '--non-interactive', '--format', 'json'], 20000);
+      await runCliStable(['canvas', 'use', pid, '--non-interactive', '--format', 'json'], 20000);
     } catch {}
     if (authSwitchTask) {
       authSwitchTask.state = 'success';
@@ -896,11 +974,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { ok: false, error: 'Not found' });
     }
     if (req.method === 'GET' && p.startsWith('/outputs/')) {
-      const name = path.basename(p);
-      const file = path.join(OUTPUTS, name);
-      if (!fs.existsSync(file)) return send(res, 404, { ok: false, error: '文件不存在' });
+      let rel = '';
+      try { rel = decodeURIComponent(p.slice('/outputs/'.length)); } catch { rel = ''; }
+      const file = path.resolve(OUTPUTS, rel);
+      if (!rel || !file.startsWith(OUTPUTS + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        return send(res, 404, { ok: false, error: '文件不存在' });
+      }
       const ext = path.extname(file).toLowerCase();
-      const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
+      const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.srt': 'text/plain; charset=utf-8' };
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes' });
       return res.end(fs.readFileSync(file));
     }
@@ -912,6 +993,12 @@ const server = http.createServer(async (req, res) => {
       const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes' });
       return res.end(fs.readFileSync(file));
+    }
+
+    // 剧情短视频（即梦短剧 CLI）全部接口
+    if (p.startsWith('/api/story/')) {
+      const handled = await storyService.handle(req, res, p, { send, readBody, parseMultipart });
+      if (handled !== false) return;
     }
 
     if (p === '/api/health' && req.method === 'GET') {
@@ -1000,12 +1087,95 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/account' && req.method === 'GET') {
-      const [acct, st] = await Promise.all([
-        runCliStable(['auth', 'account', '--format', 'json'], 15000),
-        runCliStable(['auth', 'status', '--format', 'json'], 15000)
-      ]);
-      const err = acct.json?.ok === false ? cleanErr(acct) : (acct.error || st.error || null);
-      return send(res, 200, { ok: true, account: acct.json?.data || null, status: st.json?.data || null, error: err });
+      const st = await runCliStable(['auth', 'status', '--format', 'json'], 15000);
+      const loggedIn = st.json?.data?.loggedIn !== false;
+      const acct = loggedIn ? await runCliStable(['auth', 'account', '--format', 'json'], 15000) : { json: null, error: null };
+      const account = acct.json?.data || null;
+      let space = null;
+      let teams = [];
+      if (account) {
+        const sp = await runCliStable(['space', 'current', '--format', 'json'], 15000);
+        space = normSpace(sp.json?.data);
+        // 团队空间列表：auth account 里已带团队发现结果，再补一次 team ls 取会员/积分详情
+        const disc = account.teamSpaceDiscovery;
+        if (disc?.status === 'known' && disc.hasTeamSpace) {
+          teams = (disc.teams || []).map(t => ({
+            teamId: String(t.teamId), name: t.name || '', role: t.role || '', status: t.status || '',
+            isVip: null, vipLevel: '', credits: null, creatorName: '', isCreator: false
+          }));
+          try {
+            const tl = await runCliStable(['team', 'ls', '--non-interactive', '--format', 'json'], 15000);
+            if (tl.json?.ok) {
+              for (const it of tl.json.data?.items || []) {
+                const extra = {
+                  name: it.name || '', role: it.role || '', status: it.status || '',
+                  isVip: typeof it.subscription?.isVip === 'boolean' ? it.subscription.isVip : null,
+                  vipLevel: it.subscription?.level || '',
+                  credits: it.credits?.available ?? null,
+                  creatorName: it.creatorName || '', isCreator: !!it.isCreator
+                };
+                const hit = teams.find(x => x.teamId === String(it.teamId));
+                if (hit) Object.assign(hit, extra);
+                else teams.push(Object.assign({ teamId: String(it.teamId) }, extra));
+              }
+            }
+          } catch {}
+        }
+        // 个人身份信息保留在 personal 字段，账号上的会员/积分按「当前空间」生效
+        account.personal = {
+          isVip: typeof acct.json.data.isVip === 'boolean' ? acct.json.data.isVip : null,
+          availableCredits: acct.json.data.availableCredits ?? null,
+          displayName: acct.json.data.displayName || ''
+        };
+        if (space) {
+          account.spaceKind = space.kind;
+          account.spaceName = space.name;
+          if (space.isVip !== null) account.isVip = space.isVip;
+          if (space.vipLevel) account.vipLevel = space.vipLevel;
+          if (space.vipLevelExpiresAt) account.vipLevelExpiresAt = space.vipLevelExpiresAt;
+          if (space.credits !== null) account.availableCredits = space.credits;
+        }
+      }
+      const err = acct.json?.ok === false ? friendlyErrorText(cleanErr(acct)) : (acct.error || st.error || null);
+      return send(res, 200, { ok: true, account, status: st.json?.data || null, space, teams, error: err });
+    }
+
+    // 切换「个人空间 / 团队空间」：团队空间使用团队会员权益与团队积分
+    if (p === '/api/space/use' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const kind = body.kind === 'team' ? 'team' : 'personal';
+      const teamId = String(body.teamId || '').trim();
+      if (kind === 'team' && !/^\d+$/.test(teamId)) return send(res, 200, { ok: false, error: '缺少有效的团队 ID' });
+      const args = kind === 'team'
+        ? ['space', 'use', 'team', teamId, '--non-interactive', '--format', 'json']
+        : ['space', 'use', 'personal', '--non-interactive', '--format', 'json'];
+      const r = await runCliStable(args, 30000);
+      if (r.json?.ok === false || !r.json?.data) {
+        return send(res, 200, { ok: false, error: friendlyErrorText(cleanErr(r) || r.error || '切换空间失败') });
+      }
+      // 画布必须属于当前空间：切空间后重新选/建该空间下的工作台画布
+      canvasCache = null;
+      try {
+        const cfg = loadJson(CONFIG_FILE, {});
+        cfg.spacePrefs = (cfg.spacePrefs && typeof cfg.spacePrefs === 'object') ? cfg.spacePrefs : {};
+        const uid = String(r.json?.data?.userId || '');
+        if (uid) cfg.spacePrefs[uid] = kind;
+        cfg.spacePreference = kind; // 兼容旧字段
+        if (cfg.workbenchCanvasId) delete cfg.workbenchCanvasId;
+        saveJson(CONFIG_FILE, cfg);
+      } catch {}
+      try { saveJson(QUOTE_STATE_FILE, { projectId: null, cache: null }); } catch {}
+      let projectId = null, canvasError = null;
+      try {
+        const cv = await ensureCanvasInner(null);
+        projectId = cv.projectId;
+        await runCliStable(['canvas', 'use', projectId, '--non-interactive', '--format', 'json'], 20000);
+      } catch (e) { canvasError = e.message || String(e); }
+      const sp = await runCliStable(['space', 'current', '--format', 'json'], 15000);
+      return send(res, 200, {
+        ok: true, space: normSpace(sp.json?.data) || normSpace(r.json?.data),
+        projectId, canvasError
+      });
     }
 
     // 重新授权 / 切换即梦账号：发起 OAuth 设备授权（返回授权链接，后台 auth wait 等待扫码确认）
@@ -1139,18 +1309,155 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/canvas' && req.method === 'GET') {
       const r = await runCli(['canvas', 'current', '--format', 'json']);
-      const id = canvasIdOf(r.json?.data);
+      const data = r.json?.data || null;
+      const id = canvasIdOf(data);
       if (id) canvasCache = { id, ts: Date.now() };
-      return send(res, 200, { ok: true, projectId: id, data: r.json?.data || null });
+      const c = data?.currentCanvas?.canvas || data?.currentCanvas || {};
+      const webUrl = c.webUrl || (id ? `https://jimeng.jianying.com/ai-tool/ai-canvas/${id}` : null);
+      // 统计当前画布上本工作台提交过的任务数，便于用户判断何时该新建画布
+      let jobCount = 0;
+      try { jobCount = getJobs().filter(j => j.projectId && j.projectId === id).length; } catch {}
+      // 工作台里自定义的显示名优先于即梦原名
+      let alias = '';
+      try {
+        const cfg = loadJson(CONFIG_FILE, {});
+        const map = (cfg.canvasAliases && typeof cfg.canvasAliases === 'object') ? cfg.canvasAliases : {};
+        alias = id && map[id] ? String(map[id]) : '';
+      } catch {}
+      return send(res, 200, { ok: true, projectId: id, data, webUrl, name: alias || c.name || null, realName: c.name || null, alias: alias || null, createdAt: c.createdAt || null, jobCount });
+    }
+
+    // 画布列表：列出当前账号可访问的画布（含工作台自定义显示名、本工作台任务数）
+    if (p === '/api/canvas/list' && req.method === 'GET') {
+      try {
+        const [ls, cur] = await Promise.all([
+          runCliStable(['canvas', 'ls', '--non-interactive', '--format', 'json', '--limit', '100'], 25000),
+          runCliStable(['canvas', 'current', '--non-interactive', '--format', 'json'], 15000)
+        ]);
+        const cfg = loadJson(CONFIG_FILE, {});
+        const aliases = (cfg.canvasAliases && typeof cfg.canvasAliases === 'object') ? cfg.canvasAliases : {};
+        const curData = cur.json?.data || null;
+        const curCanvas = curData?.currentCanvas?.canvas || curData?.currentCanvas || {};
+        const currentId = canvasIdOf(curData) || canvasCache?.id || null;
+        if (currentId) canvasCache = { id: currentId, ts: Date.now() };
+        const countByCanvas = {};
+        try {
+          for (const j of getJobs()) if (j.projectId) countByCanvas[j.projectId] = (countByCanvas[j.projectId] || 0) + 1;
+        } catch {}
+        const tsOf = (x) => { const n = Number(x?.createdAt); return Number.isFinite(n) ? n : (Date.parse(x?.createdAt || '') || 0); };
+        const makeItem = (it) => {
+          const id = it.projectId;
+          const realName = it.name || '未命名画布';
+          const alias = id && aliases[id] ? String(aliases[id]) : '';
+          return {
+            projectId: id,
+            name: realName,
+            alias: alias || null,
+            displayName: alias || realName,
+            createdAt: it.createdAt || null,
+            updatedAt: it.updatedAt || null,
+            webUrl: it.webUrl || `https://jimeng.jianying.com/ai-tool/ai-canvas/${id}`,
+            jobCount: countByCanvas[id] || 0
+          };
+        };
+        // 只保留本工作台的画布，即梦里其他画布（别人的/历史项目）一律不列出来
+        const rawItems = (ls.json?.data?.items || []).filter(x => x.projectId);
+        const items = rawItems.filter(x => isWorkbenchCanvas(x, cfg, currentId, aliases)).map(makeItem);
+        // 当前画布不一定在列表第一页里，补一条保证可见
+        if (currentId && !items.some(x => x.projectId === currentId)) {
+          items.unshift(makeItem({
+            projectId: currentId, name: curCanvas.name || '当前画布',
+            createdAt: curCanvas.createdAt || null, updatedAt: curCanvas.updatedAt || null,
+            webUrl: curCanvas.webUrl || ''
+          }));
+        }
+        const timeOf = (v) => { const n = Number(v); return Number.isFinite(n) ? n : (Date.parse(v || '') || 0); };
+        items.sort((a, b) => (Number(b.projectId === currentId) - Number(a.projectId === currentId)) || (timeOf(b.updatedAt) - timeOf(a.updatedAt)));
+        return send(res, 200, { ok: true, currentId, items, error: ls.json?.ok ? null : (cleanErr(ls) || '读取即梦画布列表失败') });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: '读取画布列表失败：' + (e.message || String(e)) });
+      }
+    }
+
+    // 切换当前执行画布（后续上传素材、提取深度、生成视频都写入所选画布）
+    if (p === '/api/canvas/use' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const id = String(body.projectId || '').trim();
+      if (!id) return send(res, 400, { ok: false, error: '缺少画布 ID' });
+      // 只允许在本工作台的画布之间切换，避免误选即梦里的其他画布
+      {
+        const ls = await runCliStable(['canvas', 'ls', '--non-interactive', '--format', 'json', '--limit', '100'], 25000);
+        const target = (ls.json?.data?.items || []).find(x => x.projectId === id);
+        if (!target) return send(res, 404, { ok: false, error: '当前账号下找不到这个画布，可能已被删除' });
+        const cfg0 = loadJson(CONFIG_FILE, {});
+        const map0 = (cfg0.canvasAliases && typeof cfg0.canvasAliases === 'object') ? cfg0.canvasAliases : {};
+        if (!isWorkbenchCanvas(target, cfg0, canvasCache?.id || cfg0.workbenchCanvasId || null, map0)) {
+          return send(res, 400, { ok: false, error: '只能切换到本工作台新建的画布' });
+        }
+      }
+      const r = await runCliStable(['canvas', 'use', id, '--non-interactive', '--format', 'json'], 30000);
+      if (!r.json?.ok) {
+        debugCanvas('manual_use_failed', { use: r });
+        return send(res, 400, { ok: false, error: cleanErr(r) || '切换画布失败，请确认该画布属于当前账号' });
+      }
+      canvasCache = { id, ts: Date.now() };
+      rememberCanvasId(id);
+      // 画布变了，报价缓存（草稿节点都属于旧画布）必须丢弃
+      try { saveJson(QUOTE_STATE_FILE, { projectId: null, cache: null }); } catch {}
+      let displayName = String(body.name || '').trim() || null;
+      try {
+        const cfg = loadJson(CONFIG_FILE, {});
+        const map = (cfg.canvasAliases && typeof cfg.canvasAliases === 'object') ? cfg.canvasAliases : {};
+        if (map[id]) displayName = String(map[id]);
+      } catch {}
+      return send(res, 200, { ok: true, projectId: id, displayName, webUrl: `https://jimeng.jianying.com/ai-tool/ai-canvas/${id}` });
+    }
+
+    // 重命名画布：即梦 CLI 未开放改名能力，这里保存为工作台内显示名（放到 canvasAliases）
+    if (p === '/api/canvas/rename' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const id = String(body.projectId || '').trim();
+      const name = String(body.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (!id) return send(res, 400, { ok: false, error: '缺少画布 ID' });
+      if (!name) return send(res, 400, { ok: false, error: '画布名称不能为空' });
+      const ls = await runCliStable(['canvas', 'ls', '--non-interactive', '--format', 'json', '--limit', '100'], 25000);
+      if (ls.json && ls.json.ok === false) {
+        return send(res, 400, { ok: false, error: cleanErr(ls) || '读取画布信息失败，请稍后重试' });
+      }
+      const real = (ls.json?.data?.items || []).find(x => x.projectId === id);
+      if (!real) return send(res, 404, { ok: false, error: '当前账号下找不到这个画布，可能已被删除' });
+      const cfg = loadJson(CONFIG_FILE, {});
+      const map = (cfg.canvasAliases && typeof cfg.canvasAliases === 'object') ? cfg.canvasAliases : {};
+      if (!isWorkbenchCanvas(real, cfg, canvasCache?.id || cfg.workbenchCanvasId || null, map)) {
+        return send(res, 400, { ok: false, error: '只能重命名本工作台新建的画布' });
+      }
+      if (name === (real.name || '')) delete map[id];
+      else map[id] = name;
+      cfg.canvasAliases = map;
+      saveJson(CONFIG_FILE, cfg);
+      return send(res, 200, { ok: true, projectId: id, alias: map[id] || null, name: map[id] || real.name || name, displayName: map[id] || real.name || name, realName: real.name || '' });
     }
 
     if (p === '/api/canvas' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-      const name = String(body.name || '即梦视频工作台').slice(0, 80);
-      const r = await runCli(['canvas', 'create', name, '--use', '--non-interactive', '--format', 'json']);
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const fallbackName = `即梦视频工作台 ${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const name = String(body.name || fallbackName).trim().slice(0, 80) || fallbackName;
+      const r = await runCliStable(['canvas', 'create', name, '--use', '--non-interactive', '--format', 'json'], 60000);
       const id = canvasIdOf(r.json?.data);
-      if (id) canvasCache = { id, ts: Date.now() };
-      return send(res, r.json?.ok === false ? 400 : 200, { ok: !!r.json?.ok, projectId: id, data: r.json?.data || null, error: cleanErr(r) });
+      if (!r.json?.ok || !id) {
+        debugCanvas('manual_create_failed', { create: r });
+        return send(res, 400, { ok: false, error: cleanErr(r) || '创建画布失败，请稍后重试' });
+      }
+      canvasCache = { id, ts: Date.now() };
+      rememberCanvasId(id);
+      // 画布变了，报价缓存（草稿节点都属于旧画布）必须丢弃，否则新画布上用不了
+      try { saveJson(QUOTE_STATE_FILE, { projectId: null, cache: null }); } catch {}
+      return send(res, 200, {
+        ok: true, projectId: id, data: r.json?.data || null, name,
+        webUrl: `https://jimeng.jianying.com/ai-tool/ai-canvas/${id}`
+      });
     }
 
     // ---- 多套提示词模板库 ----
@@ -1325,6 +1632,10 @@ const server = http.createServer(async (req, res) => {
         const { apiKey, ...rest } = cfg.featureClone.vision;
         cfg.featureClone.vision = { ...rest, hasKey: !!apiKey };
       }
+      if (cfg.featureClone?.promptAI) {
+        const { apiKey, ...rest } = cfg.featureClone.promptAI;
+        cfg.featureClone.promptAI = { ...rest, hasKey: !!apiKey };
+      }
       return send(res, 200, { ok: true, config: cfg });
     }
 
@@ -1379,19 +1690,119 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: r.ok, reply, model: v.model, error: errMsg });
     }
 
+    // RunningHub LLM（AI 思考写提示词）配置：读取（隐藏 Key）/ 保存 / 测试 / 拉取模型
+    if (p === '/api/prompt-ai' && req.method === 'GET') {
+      const cfg = loadJson(CONFIG_FILE, {});
+      const a = cfg.featureClone?.promptAI || {};
+      return send(res, 200, {
+        ok: true,
+        ready: promptAi.promptAiReady(a),
+        config: {
+          enabled: a.enabled !== false,
+          baseUrl: a.baseUrl || promptAi.DEFAULT_BASE,
+          model: a.model || promptAi.DEFAULT_MODEL,
+          hasKey: !!a.apiKey,
+          maxTokens: a.maxTokens || 8000,
+          timeoutMs: a.timeoutMs || 240000
+        }
+      });
+    }
+
+    if (p === '/api/prompt-ai' && req.method === 'PUT') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const cfg = loadJson(CONFIG_FILE, {});
+      cfg.featureClone = cfg.featureClone || {};
+      const old = cfg.featureClone.promptAI || {};
+      const next = { ...old };
+      if (typeof body.enabled === 'boolean') next.enabled = body.enabled;
+      if (typeof body.baseUrl === 'string' && body.baseUrl.trim()) next.baseUrl = body.baseUrl.trim();
+      if (typeof body.model === 'string' && body.model.trim()) next.model = body.model.trim();
+      if (typeof body.apiKey === 'string' && body.apiKey.trim()) next.apiKey = body.apiKey.trim();
+      if (body.clearKey) next.apiKey = '';
+      if (Number.isFinite(Number(body.maxTokens)) && Number(body.maxTokens) > 0) next.maxTokens = Number(body.maxTokens);
+      if (Number.isFinite(Number(body.timeoutMs)) && Number(body.timeoutMs) > 0) next.timeoutMs = Number(body.timeoutMs);
+      cfg.featureClone.promptAI = next;
+      saveJson(CONFIG_FILE, cfg);
+      return send(res, 200, {
+        ok: true,
+        ready: promptAi.promptAiReady(next),
+        config: {
+          enabled: next.enabled !== false,
+          baseUrl: next.baseUrl || promptAi.DEFAULT_BASE,
+          model: next.model || promptAi.DEFAULT_MODEL,
+          hasKey: !!next.apiKey,
+          maxTokens: next.maxTokens || 8000,
+          timeoutMs: next.timeoutMs || 240000
+        }
+      });
+    }
+
+    if (p === '/api/prompt-ai/test' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const cfg = loadJson(CONFIG_FILE, {});
+      const saved = cfg.featureClone?.promptAI || {};
+      const a = {
+        enabled: true,
+        baseUrl: (body.baseUrl || saved.baseUrl || promptAi.DEFAULT_BASE).trim(),
+        apiKey: (body.apiKey || saved.apiKey || '').trim(),
+        model: (body.model || saved.model || promptAi.DEFAULT_MODEL).trim(),
+        timeoutMs: 90000
+      };
+      if (!a.apiKey || !a.model) return send(res, 200, { ok: false, error: '请先填写 RunningHub API Key 与模型名' });
+      const r = await promptAi.chat(a, {
+        messages: [{ role: 'user', content: '请只回复两个字符：OK' }],
+        maxTokens: 1024, temperature: 0, timeoutMs: 90000
+      });
+      if (!r.ok) {
+        return send(res, 200, { ok: false, error: (r.error || '调用失败') + '（RunningHub LLM/模型 API 需要「企业级-共享」API Key，且国内站与海外站 Key 不互通）', model: a.model });
+      }
+      return send(res, 200, { ok: true, reply: String(r.content || '').trim().slice(0, 80), model: r.model || a.model, usage: r.usage || null });
+    }
+
+    if (p === '/api/prompt-ai/models' && req.method === 'GET') {
+      const cfg = loadJson(CONFIG_FILE, {});
+      const saved = cfg.featureClone?.promptAI || {};
+      const u = new URL(req.url, 'http://local');
+      const a = {
+        baseUrl: (u.searchParams.get('baseUrl') || saved.baseUrl || promptAi.DEFAULT_BASE).trim(),
+        apiKey: (u.searchParams.get('apiKey') || saved.apiKey || '').trim()
+      };
+      const r = await promptAi.listModels(a);
+      if (r.ok && Array.isArray(r.models) && r.models.length) {
+        promptAiModelsCache.baseUrl = a.baseUrl;
+        promptAiModelsCache.models = r.models.slice();
+        promptAiModelsCache.at = Date.now();
+      }
+      const useCache = !r.ok && promptAiModelsCache.models.length && promptAiModelsCache.baseUrl === a.baseUrl && (Date.now() - promptAiModelsCache.at < 24 * 3600 * 1000);
+      return send(res, 200, {
+        ok: !!r.ok || !!useCache,
+        models: r.ok ? (r.models || promptAi.FALLBACK_MODELS) : (useCache ? promptAiModelsCache.models : promptAi.FALLBACK_MODELS),
+        cached: !!useCache,
+        error: r.ok || useCache ? null : (r.error || null)
+      });
+    }
+
     if (p === '/api/config' && req.method === 'PUT') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
       const cfg = loadJson(CONFIG_FILE, {});
       if (body.defaults && typeof body.defaults === 'object') cfg.defaults = { ...(cfg.defaults || {}), ...body.defaults };
       if (body.featureClone && typeof body.featureClone === 'object') {
         const prevVision = cfg.featureClone?.vision || {};
+        const prevAi = cfg.featureClone?.promptAI || {};
         const incoming = body.featureClone.vision;
+        const incomingAi = body.featureClone.promptAI;
         cfg.featureClone = { ...(cfg.featureClone || {}), ...body.featureClone };
         if (incoming && typeof incoming === 'object') {
           const merged = { ...prevVision, ...incoming };
           if (!incoming.apiKey || !String(incoming.apiKey).trim()) merged.apiKey = prevVision.apiKey || '';
           delete merged.hasKey;
           cfg.featureClone.vision = merged;
+        }
+        if (incomingAi && typeof incomingAi === 'object') {
+          delete incomingAi.hasKey;
+          const mergedAi = { ...prevAi, ...incomingAi };
+          if (!incomingAi.apiKey || !String(incomingAi.apiKey).trim()) mergedAi.apiKey = prevAi.apiKey || '';
+          cfg.featureClone.promptAI = mergedAi;
         }
       }
       saveJson(CONFIG_FILE, cfg);
@@ -1510,20 +1921,70 @@ const server = http.createServer(async (req, res) => {
           : (store.items.find(x => x.id === store.activeId) || store.items[0]);
         if (pick) { tplText = pick.content; tplUsed = { id: pick.id, name: pick.name, kind: pick.kind || 'dna' }; }
       }
+      const allowedRes = (ms?.resolution || []).map(x => String(x).toLowerCase());
+      const resIn = String(body.resolution || '').toLowerCase();
+      const resolution = (resIn && (!allowedRes.length || allowedRes.includes(resIn)))
+        ? resIn
+        : (allowedRes.find(r => r === '720p') || allowedRes[0] || '720p');
       const built = cloneEngine.buildClonePrompt({
         analysis: body.analysis,
         brief: body.brief,
         ratio: body.ratio,
         duration: body.duration,
         model: modelId,
+        modelName: spec?.displayName || modelId,
+        resolution,
         mode,
         promptMax,
         useDepth: !body.imageOnly && !!body.useDepth,
         imageOnly: !!body.imageOnly,
         template: tplText
       });
-      const c = cloneEngine.compactPrompt(built.prompt, promptMax);
-      return send(res, 200, { ok: true, prompt: c.prompt, compacted: c.compacted, promptMax, template: tplUsed, ...built });
+      // AI 思考改写：配置了 RunningHub LLM 时，交给 Gemini 等模型在草稿基础上深化成最终提示词；失败自动回退本地模板结果
+      let promptOut = built.prompt;
+      const aiCfg = cfg.featureClone?.promptAI || {};
+      const aiInfo = { enabled: promptAi.promptAiReady(aiCfg), used: false, model: aiCfg.model || null, error: null, usage: null };
+      if (aiInfo.enabled) {
+        try {
+          const ai = await promptAi.writePrompt({
+            cfg: aiCfg,
+            draft: built.prompt,
+            analysis: body.analysis,
+            template: tplText || '',
+            params: {
+              ratio: body.ratio || '9:16',
+              resolution,
+              duration: body.duration || 10,
+              model: modelId,
+              modelName: spec?.displayName || modelId,
+              brief: body.brief || '',
+              promptMax,
+              mode,
+              useDepth: !body.imageOnly && !!body.useDepth
+            }
+          });
+          if (ai.ok && ai.prompt) {
+            promptOut = ai.prompt;
+            aiInfo.used = true;
+            aiInfo.model = ai.model || aiCfg.model;
+            aiInfo.usage = ai.usage || null;
+          } else {
+            aiInfo.error = ai.error || 'AI 改写失败';
+          }
+        } catch (e) {
+          aiInfo.error = e.message || String(e);
+        }
+      }
+      const c = cloneEngine.compactPrompt(promptOut, promptMax);
+      return send(res, 200, {
+        ...built,
+        ok: true,
+        prompt: c.prompt,
+        compacted: c.compacted,
+        promptMax,
+        template: tplUsed,
+        ai: aiInfo
+      });
     }
 
     // 爆款视频复刻：提取深度/白膜视频（灰度深度视频，作为动作与运镜参考，弱化原人物与服装影响）

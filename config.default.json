@@ -1,7 +1,7 @@
 {
   "defaults": {
     "mode": "m2v",
-    "model": "seedance_2.5_draft",
+    "model": "seedance_2.0_mini",
     "ratio": "9:16",
     "duration": 10,
     "resolution": "480p"
@@ -22,6 +22,14 @@
       "apiKey": "",
       "model": "doubao-seed-2-1-turbo-260628"
     },
-    "depthResolution": "480p"
+    "depthResolution": "480p",
+    "promptAI": {
+      "enabled": true,
+      "baseUrl": "https://llm.runninghub.cn/v1",
+      "apiKey": "",
+      "model": "google/gemini-3.1-pro-preview",
+      "maxTokens": 8000,
+      "timeoutMs": 240000
+    }
   }
 }

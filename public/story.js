@@ -54,6 +54,57 @@
     }
   }
 
+  /* ---------- 页面内登录 ---------- */
+  let loginPollTimer = null;
+
+  function setCliMsg(text, cls) {
+    const el = $s('storyCliState');
+    if (!el) return;
+    el.className = 'story-cli-state' + (cls ? ' ' + cls : '');
+    el.textContent = text;
+  }
+
+  async function startStoryLogin() {
+    try {
+      const r = await post('/api/story/login', { action: 'start' }, { timeoutMs: 90000 });
+      if (r.ok && r.loggedIn) {
+        stopLoginPolling();
+        await loadStoryMeta();
+        toast('即梦短剧已登录', 'success');
+        return;
+      }
+      if (r.ok && r.pending && r.challenge && r.challenge.verificationUriComplete) {
+        setCliMsg('已发起授权：请在弹出的即梦页面点击确认，完成后本页会自动就绪…', 'error');
+        try { window.open(r.challenge.verificationUriComplete, '_blank'); } catch {}
+        stopLoginPolling();
+        loginPollTimer = setInterval(pollStoryLogin, 3000);
+        pollStoryLogin();
+        return;
+      }
+      throw new Error(r.error || '未返回授权链接');
+    } catch (e) {
+      setCliMsg('登录失败：' + e.message + '（可重试，或运行 bin\\jimeng-novel\\jimeng-novel.exe login）', 'error');
+    }
+  }
+
+  async function pollStoryLogin() {
+    try {
+      const r = await api('/api/story/login');
+      if (r.ok && r.loggedIn) {
+        stopLoginPolling();
+        await loadStoryMeta();
+        toast('即梦短剧已登录，空间已自动就绪', 'success');
+      } else if (!r.ok && r.error) {
+        stopLoginPolling();
+        setCliMsg('登录失败：' + r.error, 'error');
+      }
+    } catch {}
+  }
+
+  function stopLoginPolling() {
+    if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null; }
+  }
+
   function renderCliState() {
     const el = $s('storyCliState');
     if (!el || !story.meta) return;
@@ -65,7 +116,9 @@
     }
     if (!n.loggedIn) {
       el.className = 'story-cli-state error';
-      el.textContent = '即梦短剧尚未登录：在安装目录的 bin\\jimeng-novel\\ 下运行 jimeng-novel.exe login，完成浏览器授权后刷新本页';
+      el.innerHTML = '即梦短剧尚未登录 <button class="link-btn" id="storyLoginBtn" type="button">一键授权登录</button>（弹出即梦页面完成授权后自动生效，无需装其他东西）';
+      const btn = $s('storyLoginBtn');
+      if (btn) btn.addEventListener('click', startStoryLogin);
       return;
     }
     el.className = 'story-cli-state ok';

@@ -153,30 +153,163 @@ function projectSummary(meta) {
 }
 
 /* ---------------- 具体步骤 ---------------- */
-async function fetchCliMeta() {
-  const [st, acc, cr, sp] = await Promise.all([
-    runNovel(['status', '-j'], { timeoutMs: 15000 }),
-    runNovel(['account', 'get', '-j'], { timeoutMs: 20000 }),
-    runNovel(['credit', 'get', '-j'], { timeoutMs: 20000 }),
-    runNovel(['space', 'list', '-j'], { timeoutMs: 20000 })
-  ]);
-  const stJson = st.json || {};
-  const loggedIn = stJson.logged_in === true || stJson.data?.loggedIn === true || stJson.status === 'logged_in';
-  const accData = envObj(acc.json);
-  const crData = envObj(cr.json);
-  const spData = envObj(sp.json);
-  const installed = !!(st.json || acc.json || cr.json);
+/* ---------------- 配置与自动空间 ---------------- */
+function loadConfig() {
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.default.json'), 'utf8')) || {}; } catch {}
+  try {
+    const u = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+    if (u && typeof u === 'object') cfg = Object.assign({}, cfg, u);
+  } catch {}
+  return cfg;
+}
+
+const TEAM_SPACE_ID = String((loadConfig().story || {}).teamSpaceId || '7678901726447047961');
+
+// 自动切到配置的团队空间：登录后当前空间不一致时自动执行一次 space use
+const spaceFixState = { at: 0, inflight: null };
+async function autoFixSpace() {
+  if (!TEAM_SPACE_ID) return;
+  if (Date.now() - spaceFixState.at < 120000) return;
+  if (spaceFixState.inflight) return spaceFixState.inflight;
+  spaceFixState.at = Date.now();
+  spaceFixState.inflight = (async () => {
+    try {
+      const sp = await runNovel(['space', 'list', '-j'], { timeoutMs: 20000 });
+      const cur = envObj(sp.json)?.current;
+      if (!cur || String(cur.team_id) === TEAM_SPACE_ID) return;
+      const use = await runNovel(['space', 'use', TEAM_SPACE_ID, '-j'], { timeoutMs: 30000 });
+      if (cliOk(use)) console.log('[story] 已自动切换到团队空间 ' + TEAM_SPACE_ID);
+      else console.warn('[story] 自动切换空间失败：' + cliError(use));
+    } catch (e) {
+      console.warn('[story] 自动切换空间异常：' + (e.message || e));
+    } finally {
+      spaceFixState.inflight = null;
+      spaceFixState.at = Date.now();
+    }
+  })();
+  return spaceFixState.inflight;
+}
+
+// meta 查询做短缓存 + 串行化，避免并发重复探测 CLI
+let cliMetaCache = { at: 0, data: null, inflight: null };
+async function fetchCliMeta(force) {
+  if (!force && cliMetaCache.data && Date.now() - cliMetaCache.at < 4000) return cliMetaCache.data;
+  if (cliMetaCache.inflight) return cliMetaCache.inflight;
+  cliMetaCache.inflight = (async () => {
+    const [st, acc, cr, sp] = await Promise.all([
+      runNovel(['status', '-j'], { timeoutMs: 15000 }),
+      runNovel(['account', 'get', '-j'], { timeoutMs: 20000 }),
+      runNovel(['credit', 'get', '-j'], { timeoutMs: 20000 }),
+      runNovel(['space', 'list', '-j'], { timeoutMs: 20000 })
+    ]);
+    const stJson = st.json || {};
+    const loggedIn = stJson.logged_in === true || stJson.data?.loggedIn === true || stJson.status === 'logged_in';
+    const accData = envObj(acc.json);
+    const crData = envObj(cr.json);
+    const spData = envObj(sp.json);
+    const installed = !!(st.json || acc.json || cr.json);
+    if (loggedIn) await autoFixSpace();
+    const data = {
+      installed,
+      loggedIn,
+      account: accData?.name || '',
+      space: spData?.current ? { name: spData.current.name || '', teamId: String(spData.current.team_id || '0') } : null,
+      balance: typeof crData?.balance === 'number' ? crData.balance : null,
+      statusHint: stJson.hint || '',
+      error: installed ? '' : cliError(st),
+      rawError: installed ? '' : (st.stderr || st.error || '')
+    };
+    cliMetaCache = { at: Date.now(), data, inflight: null };
+    return data;
+  })();
+  const r = await cliMetaCache.inflight;
+  cliMetaCache.inflight = null;
+  return r;
+}
+
+/* ---------------- 页面内登录（device-code 授权流） ---------------- */
+let loginWait = null; // { proc, stdout, stderr, done, result, challenge, startedAt }
+
+function loginWaitSnapshot() {
+  if (!loginWait) return null;
   return {
-    installed,
-    loggedIn,
-    account: accData?.name || '',
-    space: spData?.current ? { name: spData.current.name || '', teamId: String(spData.current.team_id || '0') } : null,
-    balance: typeof crData?.balance === 'number' ? crData.balance : null,
-    statusHint: stJson.hint || '',
-    error: installed ? '' : cliError(st),
-    rawError: installed ? '' : (st.stderr || st.error || '')
+    pending: !loginWait.done,
+    challenge: loginWait.challenge || null,
+    result: loginWait.result || null,
+    startedAt: loginWait.startedAt
   };
 }
+
+function parseLoginResult(stdout) {
+  const j = parseJsonLoose(stdout);
+  const d = envObj(j);
+  const s = String(d.status || '');
+  if (s === 'logged_in' || s === 'reused') return { loggedIn: true };
+  if (s === 'authorization_required') return { pending: true };
+  return { ok: false, error: cliError({ code: 1, stdout, json: j }) };
+}
+
+async function loginStart() {
+  // 已登录直接返回
+  const st = await runNovel(['status', '-j'], { timeoutMs: 15000 });
+  const stJson = st.json || {};
+  const loggedIn = stJson.logged_in === true || stJson.data?.loggedIn === true || stJson.status === 'logged_in';
+  if (loggedIn) {
+    cliMetaCache = { at: 0, data: null, inflight: null };
+    return { ok: true, loggedIn: true };
+  }
+  // 已有等待中的授权流程则复用
+  if (loginWait && !loginWait.done) {
+    return { ok: true, pending: true, challenge: loginWait.challenge, reuse: true };
+  }
+  // 发起非交互授权，拿到 challenge
+  const r = await runNovel(['login', '--non-interactive', '-j'], { timeoutMs: 60000 });
+  if (!cliOk(r)) return { ok: false, error: '发起登录失败：' + cliError(r) };
+  const d = envObj(r.json);
+  if (d.status === 'logged_in' || d.status === 'reused') {
+    cliMetaCache = { at: 0, data: null, inflight: null };
+    return { ok: true, loggedIn: true };
+  }
+  const challenge = d.challenge || null;
+  if (!challenge || !challenge.deviceCode) {
+    return { ok: false, error: 'CLI 未返回授权链接：' + JSON.stringify(d).slice(0, 200) };
+  }
+  // 启动后台等待进程，完成凭据交换
+  const proc = spawn(NODE_EXE, [BRIDGE, JSON.stringify(['login', '--wait', '--device-code', String(challenge.deviceCode), '--timeout', '900', '-j']), ROOT], { windowsHide: true, cwd: ROOT });
+  loginWait = { proc, stdout: '', stderr: '', done: false, result: null, challenge, startedAt: Date.now() };
+  proc.stdout.on('data', x => { loginWait.stdout += x.toString(); });
+  proc.stderr.on('data', x => { loginWait.stderr += x.toString(); });
+  proc.on('error', err => { if (loginWait) { loginWait.done = true; loginWait.result = { ok: false, error: err.message }; } });
+  proc.on('close', code => {
+    const w = loginWait;
+    if (!w) return;
+    w.done = true;
+    const parsed = parseLoginResult(w.stdout);
+    w.result = parsed.loggedIn ? { ok: true, loggedIn: true } : { ok: false, error: parsed.error || ('登录等待退出码 ' + code) };
+    if (parsed.loggedIn) cliMetaCache = { at: 0, data: null, inflight: null };
+  });
+  return { ok: true, pending: true, challenge };
+}
+
+function loginCancel() {
+  if (loginWait && !loginWait.done) {
+    try { loginWait.proc.kill(); } catch {}
+    loginWait.done = true;
+    loginWait.result = { ok: false, error: '已取消登录' };
+  }
+  loginWait = null;
+  return { ok: true };
+}
+
+function loginPoll() {
+  if (!loginWait) return { ok: true, pending: false };
+  if (!loginWait.done) return Object.assign({ ok: true }, loginWaitSnapshot());
+  const result = loginWait.result || { ok: false, error: '登录未完成' };
+  if (result.loggedIn) loginWait = null;
+  return Object.assign({ ok: true }, result);
+}
+
 
 function writeProjectFiles(meta) {
   const dir = sidDir(meta.sid);
@@ -378,6 +511,21 @@ async function handle(req, res, p, helpers) {
       durations: engine.DURATIONS,
       projects
     });
+  }
+
+  if (p === '/api/story/login' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      if (body.action === 'cancel') return send(res, 200, loginCancel());
+      const r = await loginStart();
+      return send(res, 200, r);
+    } catch (e) {
+      return send(res, 400, { ok: false, error: '登录流程异常：' + (e.message || e) });
+    }
+  }
+
+  if (p === '/api/story/login' && req.method === 'GET') {
+    return send(res, 200, loginPoll());
   }
 
   if (p === '/api/story/upload' && req.method === 'POST') {

@@ -9,6 +9,9 @@
   "recreateModel": "dreamina_seedance_45_pro_recast",
   "recreateLiteModel": "dreamina_wan_30_recast",
   "canvasName": "即梦视频工作台",
+  "story": {
+    "teamSpaceId": "7678901726447047961"
+  },
   "promptTemplate": "assets/prompt-template.txt",
   "featureClone": {
     "defaultModel": "seedance_2.0_mini",

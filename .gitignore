@@ -23,3 +23,6 @@ runtime/
 
 # 工作台项目数据（不入库）
 .workbuddy/
+
+# 短剧 CLI 内置副本（随 Release zip 分发，不入库）
+bin/jimeng-novel/

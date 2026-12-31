@@ -76,6 +76,17 @@ if not RUNTIME_FILES:
     sys.exit(1)
 
 ALL_FILES = FILES + RUNTIME_FILES
+
+# 内置即梦短剧 CLI（bin/jimeng-novel/，含 exe、runtime 与 skills，随包分发）
+NOVEL_BIN = os.path.join(ROOT, 'bin', 'jimeng-novel')
+if os.path.isdir(NOVEL_BIN):
+    for dirpath, dirnames, filenames in os.walk(NOVEL_BIN):
+        dirnames[:] = [d for d in dirnames if d != '__pycache__']
+        for fn in filenames:
+            rel = os.path.relpath(os.path.join(dirpath, fn), ROOT).replace('\\', '/')
+            ALL_FILES.append(rel)
+ALL_FILES.sort()
+
 with zipfile.ZipFile(ZIP_PATH, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for rel in ALL_FILES:
         zf.write(os.path.join(ROOT, rel), f'{ROOT_DIR}/{rel}')

@@ -28,6 +28,9 @@ function findNovelCli() {
   } catch {}
   const localBin = path.join(home, '.local', 'bin', 'jimeng-novel');
   if (fs.existsSync(localBin)) return localBin;
+  // 随安装包内置的副本（bin/jimeng-novel/），保证新机器解压即用
+  const bundled = path.join(ROOT, 'bin', 'jimeng-novel', process.platform === 'win32' ? 'jimeng-novel.exe' : 'jimeng-novel');
+  if (fs.existsSync(bundled)) return bundled;
   return 'jimeng-novel';
 }
 

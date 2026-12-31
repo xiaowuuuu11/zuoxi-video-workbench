@@ -60,12 +60,12 @@
     const n = story.meta.novel || {};
     if (!n.installed) {
       el.className = 'story-cli-state error';
-      el.textContent = '未检测到即梦短剧 CLI：请在终端运行 curl -s https://jimeng.jianying.com/novel-cli | bash 安装后重试';
+      el.textContent = '未检测到即梦短剧 CLI：请确认安装包完整（bin\\jimeng-novel\\ 目录存在），或运行 curl -s https://jimeng.jianying.com/novel-cli | bash 安装后重试';
       return;
     }
     if (!n.loggedIn) {
       el.className = 'story-cli-state error';
-      el.textContent = '即梦短剧尚未登录：请在终端运行 jimeng-novel login 完成浏览器授权后刷新本页';
+      el.textContent = '即梦短剧尚未登录：在安装目录的 bin\\jimeng-novel\\ 下运行 jimeng-novel.exe login，完成浏览器授权后刷新本页';
       return;
     }
     el.className = 'story-cli-state ok';

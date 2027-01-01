@@ -227,6 +227,17 @@ b, strong { font-weight: 600; }
 }
 .sidebar-brandline { font-size: 11px; color: rgba(100, 116, 139, 0.72); display: flex; align-items: center; gap: 6px; }
 .sidebar-brandline::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); opacity: .7; }
+.brand-update {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; padding: 2px 5px; border-radius: 6px;
+  font-family: var(--font-sans); font-size: 10.5px; font-weight: 500;
+  color: rgba(100, 116, 139, 0.72); cursor: pointer; flex-shrink: 0;
+  transition: background-color .15s, color .15s;
+}
+.brand-update:hover { background: var(--panel-sub-bg); color: var(--gold-brown); }
+.brand-update svg { display: block; }
+.brand-update.has-update { color: var(--gold-brown); }
+.brand-update.has-update .brand-ver { font-weight: 700; }
 
 /* 侧栏折叠态 72px */
 body.sidebar-collapsed .sidebar { width: 72px; }

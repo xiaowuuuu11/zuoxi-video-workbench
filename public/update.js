@@ -43,8 +43,11 @@
   }
 
   function setVersion(v) {
+    const text = 'v' + String(v || '').replace(/^v/i, '');
     const el = $('versionText');
-    if (el) el.textContent = 'v' + String(v || '0.2.1').replace(/^v/i, '');
+    if (el) el.textContent = text;
+    const brand = $('brandVersion');
+    if (brand && v) brand.textContent = text;
   }
 
   function escHtml(s) {
@@ -120,6 +123,7 @@
     if (link) link.href = info.htmlUrl || '#';
     banner.classList.remove('hidden');
     $('btnCheckUpdate')?.classList.add('has-update');
+    $('btnBrandUpdate')?.classList.add('has-update');
   }
 
   function closeVersionModal() {
@@ -147,6 +151,7 @@
       : '<li>优化了功能体验并修复了已知问题，详情可查看 GitHub 更新说明</li>';
     modal.classList.remove('hidden');
     $('btnCheckUpdate')?.classList.add('has-update');
+    $('btnBrandUpdate')?.classList.add('has-update');
   }
 
   async function checkUpdate(manual) {
@@ -617,15 +622,19 @@
   }
 
   function init() {
-    setVersion('0.2.1');
+    // 先用后端真实版本号占位（桌面版会被安装包版本覆盖）
+    fetch('/api/version', { cache: 'no-store' }).then((r) => r.json())
+      .then((j) => { if (j && j.version) setVersion(j.version); }).catch(() => {});
     if (IS_DESKTOP) {
       // 桌面版：版本号取自壳（安装包真实版本），检查更新唤起壳的原生流程；
       // 不做页面级自动检查、不弹 web 横幅/弹窗（壳启动 8 秒后会自动静默检查）
       window.zuoxiDesktop.getVersion().then((v) => { if (v) setVersion(v); }).catch(() => {});
-      $('btnCheckUpdate')?.addEventListener('click', () => {
+      const desktopCheck = () => {
         if (upd.active) { showOverlay(); return; }
         window.zuoxiDesktop.checkUpdate();
-      });
+      };
+      $('btnCheckUpdate')?.addEventListener('click', desktopCheck);
+      $('btnBrandUpdate')?.addEventListener('click', desktopCheck);
       $('btnUpdateNow')?.addEventListener('click', applyUpdate);
       $('btnVersionNow')?.addEventListener('click', () => { closeVersionModal(); applyUpdate(); });
       bindOverlayEvents();
@@ -633,6 +642,10 @@
       return;
     }
     $('btnCheckUpdate')?.addEventListener('click', () => {
+      if (upd.active) { showOverlay(); return; }
+      checkUpdate(true);
+    });
+    $('btnBrandUpdate')?.addEventListener('click', () => {
       if (upd.active) { showOverlay(); return; }
       checkUpdate(true);
     });

@@ -2,7 +2,7 @@
 // 职责：创建软件窗口 → 自动拉起本地服务(server.js)与即梦 CLI 常驻 runner(cli-runner.js)
 //      → 启动页显示真实进度 → 就绪后加载工作台页面 → 关窗时回收自己拉起的服务
 // 与 T8-penguin-canvas 同款架构：Electron 主进程 + 本地后端 + Web UI
-const { app, BrowserWindow, Menu, dialog } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -155,6 +155,10 @@ app.on('window-all-closed', () => {
 });
 
 // ===== 桌面版自动更新（GitHub Releases，更新方式：下载新 Setup 安装包覆盖安装） =====
+// 页面 preload 通过 zuoxiDesktop.checkUpdate() 唤起这里的原生更新流程
+ipcMain.handle('desktop-check-update', async () => { await checkForUpdates(false); return true; });
+ipcMain.handle('desktop-get-version', () => app.getVersion());
+
 const UPDATE_REPO = 'xiaowuuuu11/zuoxi-video-workbench';
 // 桌面版安装包资产命名约定：xiaowu-workbench-setup-<版本>.exe（发布时上传到 release）
 const DESKTOP_ASSET_RE = /^xiaowu-workbench-setup-\d+\.\d+\.\d+\.exe$/i;

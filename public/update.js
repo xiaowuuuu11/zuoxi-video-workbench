@@ -8,6 +8,10 @@
   let updateInfo = null;
   let checking = false;
 
+  // 桌面版（Electron 壳）里更新由壳接管：检查/下载/安装都走原生弹窗，
+  // 页面自身的 run.bat 式 web 更新流程整体停用
+  const IS_DESKTOP = !!(window.zuoxiDesktop && window.zuoxiDesktop.checkUpdate);
+
   // 更新任务前端状态
   const upd = {
     active: false,
@@ -501,6 +505,7 @@
   }
 
   async function applyUpdate() {
+    if (IS_DESKTOP) { window.zuoxiDesktop.checkUpdate(); return; }
     if (upd.active && (upd.phase === 'running' || upd.phase === 'restarting')) {
       showOverlay();
       return;
@@ -613,6 +618,20 @@
 
   function init() {
     setVersion('0.2.1');
+    if (IS_DESKTOP) {
+      // 桌面版：版本号取自壳（安装包真实版本），检查更新唤起壳的原生流程；
+      // 不做页面级自动检查、不弹 web 横幅/弹窗（壳启动 8 秒后会自动静默检查）
+      window.zuoxiDesktop.getVersion().then((v) => { if (v) setVersion(v); }).catch(() => {});
+      $('btnCheckUpdate')?.addEventListener('click', () => {
+        if (upd.active) { showOverlay(); return; }
+        window.zuoxiDesktop.checkUpdate();
+      });
+      $('btnUpdateNow')?.addEventListener('click', applyUpdate);
+      $('btnVersionNow')?.addEventListener('click', () => { closeVersionModal(); applyUpdate(); });
+      bindOverlayEvents();
+      resumeIfUpdating();
+      return;
+    }
     $('btnCheckUpdate')?.addEventListener('click', () => {
       if (upd.active) { showOverlay(); return; }
       checkUpdate(true);

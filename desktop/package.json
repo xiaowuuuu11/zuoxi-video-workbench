@@ -1,6 +1,6 @@
 {
   "name": "zuoxi-workbench-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "小吴视频工作台 桌面版",
   "private": true,
   "main": "main.cjs",
